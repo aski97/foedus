@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 330" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>foedus: the server sends the global model to the clients through a transport and receives their updates</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#475569"/></marker>
+  </defs>
+  <rect x="1" y="1" width="878" height="328" rx="14" fill="#ffffff" stroke="#d5dbe3"/>
+  <!-- server -->
+  <rect x="32" y="95" width="200" height="140" rx="10" fill="#e8effc" stroke="#2f5fc4" stroke-width="1.5"/>
+  <text x="132" y="136" text-anchor="middle" font-size="20" font-weight="600" fill="#1d3f87">Server</text>
+  <text x="132" y="168" text-anchor="middle" font-size="15" fill="#334155">aggregates the updates</text>
+  <text x="132" y="190" text-anchor="middle" font-size="15" fill="#334155">into the global model</text>
+  <!-- transport -->
+  <rect x="352" y="55" width="176" height="220" rx="10" fill="#f6f7f9" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="440" y="86" text-anchor="middle" font-size="18" font-weight="600" fill="#334155">Transport</text>
+  <rect x="368" y="106" width="144" height="66" rx="8" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="440" y="134" text-anchor="middle" font-size="16" font-weight="600" fill="#334155">In process</text>
+  <text x="440" y="156" text-anchor="middle" font-size="14" fill="#475569">simulation</text>
+  <rect x="368" y="190" width="144" height="66" rx="8" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="440" y="218" text-anchor="middle" font-size="16" font-weight="600" fill="#334155">TCP</text>
+  <text x="440" y="240" text-anchor="middle" font-size="14" fill="#475569">real network</text>
+  <!-- arrows -->
+  <g stroke="#475569" stroke-width="2" fill="none" marker-end="url(#a)">
+    <path d="M232 148H350"/><path d="M352 182H234"/>
+    <path d="M528 148H646"/><path d="M648 182H530"/>
+  </g>
+  <g font-size="14" fill="#334155" text-anchor="middle">
+    <text x="292" y="138">global model</text><text x="292" y="203">updates</text>
+    <text x="588" y="138">global model</text><text x="588" y="203">updates</text>
+  </g>
+  <!-- clients -->
+  <g fill="#e7f5ee" stroke="#23815a" stroke-width="1.5">
+    <rect x="648" y="38" width="200" height="72" rx="10"/><rect x="648" y="129" width="200" height="72" rx="10"/><rect x="648" y="220" width="200" height="72" rx="10"/>
+  </g>
+  <g text-anchor="middle">
+    <g font-size="17" font-weight="600" fill="#175a3e"><text x="748" y="69">Client 1</text><text x="748" y="160">Client 2</text><text x="748" y="251">Client N</text></g>
+    <g font-size="14" fill="#334155"><text x="748" y="92">trains on its own data</text><text x="748" y="183">trains on its own data</text><text x="748" y="274">trains on its own data</text></g>
+  </g>
+</svg>

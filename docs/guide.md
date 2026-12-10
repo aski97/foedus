@@ -1,0 +1,206 @@
+# Guide
+
+How to write a server and its clients, run them and read the results. For a complete program see
+[examples/quickstart.py](../examples/quickstart.py).
+
+* [Installation](#installation)
+* [Training configuration](#training-configuration)
+* [Client](#client)
+* [Server](#server)
+* [Running](#running)
+* [Centralized baseline](#centralized-baseline)
+* [Reproducible runs](#reproducible-runs)
+* [Results](#results)
+* [Profiling](#profiling)
+* [Limits](#limits)
+
+## Installation
+
+foedus requires Python 3.12 and is managed with [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync                # core
+uv sync --extra eeg    # + EEG experiments
+uv sync --all-extras   # + EEG experiments and model diagrams
+uv run pytest          # tests
+```
+
+With pip: `pip install -r requirements.txt && pip install -e .`. The file is generated from the lock file:
+`uv export --format requirements-txt --no-hashes --all-extras --no-dev --no-emit-project -o requirements.txt`.
+
+## Training configuration
+
+A `TrainingConfig` says what is trained and how. The clients share it, and so does the
+[centralized baseline](#centralized-baseline).
+
+```python
+config = TrainingConfig(
+    model=build_model,
+    optimizer=keras.optimizers.Adam(0.002),
+    loss=keras.losses.CategoricalCrossentropy(),
+)
+```
+
+| Field | Value | Default |
+|---|---|---|
+| `model` | function that builds the Keras model | required |
+| `optimizer` | Keras optimizer; every client uses its own copy | required |
+| `loss` | Keras loss | required |
+| `metric` | Keras metric | categorical accuracy |
+| `batch_size` | batch size of training and evaluation | 32 |
+
+A configuration cannot be modified. For a client that needs other settings, such as a slow device, make a copy:
+
+```python
+from dataclasses import replace
+
+slow_device = replace(config, batch_size=8)
+```
+
+## Client
+
+```python
+client = FederatedClient(config, client_id=0, data=(x_train, x_test, y_train, y_test), epochs=5)
+```
+
+| Argument | Value | Default |
+|---|---|---|
+| `config` | training configuration | required |
+| `client_id` | number or name, different for every client | required |
+| `data` | `x_train, x_test, y_train, y_test`, with one-hot labels | required |
+| `epochs` | local epochs per round | 1 |
+| `info` | dictionary saved with the results | empty |
+
+The training data is shuffled at every epoch; `shuffle_dataset_each_epoch(False)` disables it.
+
+## Server
+
+```python
+server = FederatedServer(build_model, number_clients=5, number_rounds=20)
+```
+
+| Argument | Value | Default |
+|---|---|---|
+| `model` | function that builds the model, the same as the clients | required |
+| `number_clients`, `number_rounds` | size and length of the training | required |
+| `class_names` | names shown in the confusion matrix | class numbers |
+| `save_weights_path` | where to save the final model | not saved |
+
+Optional settings, to call before `run`:
+
+| Method | Effect |
+|---|---|
+| `set_aggregation_algorithm(algorithm)` | [Aggregation algorithm](algorithms.md) (default: FedAvg) |
+| `load_initial_weights(path)` | Start from a saved model |
+| `enable_evaluations_plots(value)` | Save the plots of the run (default: enabled) |
+| `enable_clients_profiling(value)` | Measure the cost of the clients (default: disabled) |
+| `set_evaluations_dir(path)` | Where the runs are saved (default: `evaluations/` next to the program) |
+| `set_run_tag(tag)` | Suffix of the run's folder |
+| `set_run_metadata(**metadata)` | Extra information saved with the run |
+
+`foedus.ALGORITHMS` maps the names of the algorithms to their classes.
+
+### When client and server differ
+
+Over a network every machine builds its model and settings from its own code, so they can differ by mistake. At the
+first round foedus checks them:
+
+| Difference | What happens |
+|---|---|
+| Model | The client stops before training and lists the differences. Over TCP they are shown on the client; the server only sees that it disconnected |
+| Optimizer, loss, metric, batch size | The training continues. The server logs a warning, and the settings of every client are saved with the run |
+| Epochs | Nothing: every client can have its own |
+
+## Running
+
+The server reaches the clients through a transport.
+
+**In process**, for simulations: the clients are objects in the server's process and run one at a time.
+
+```python
+from foedus.transport import InProcessTransport
+
+server.run(InProcessTransport(clients))
+```
+
+**TCP**, for separate processes or machines: the clients work in parallel.
+
+```python
+from foedus.transport import TcpClientTransport, TcpServerTransport
+
+# on the server
+server.run(TcpServerTransport(("0.0.0.0", 12345)))
+
+# on every client
+TcpClientTransport((server_host, 12345)).run(client)
+```
+
+The run starts when all the clients are connected. `TcpServerTransport(address, reply_timeout=seconds)` stops it if a
+client does not answer in time. To add another protocol see [Architecture](architecture.md#adding-a-transport).
+
+> [!WARNING]
+> TCP messages are serialized with pickle and are neither encrypted nor authenticated: use them only between machines
+> you trust.
+
+## Centralized baseline
+
+To know how much the federation costs in accuracy, train the same model on all the data together, with the same
+configuration:
+
+```python
+from foedus.centralized import CentralizedLearning
+
+CentralizedLearning(config, data=all_data, epochs=40).run()
+```
+
+Here `epochs` is the length of the whole training. The results are printed and plotted.
+
+## Reproducible runs
+
+Call `enable_op_determinism(seed)` on the server and on every client. The result then does not depend on the transport
+or on the order of the clients.
+
+## Results
+
+`server.run` returns the folder of the run, `evaluations/runs/<timestamp>_<algorithm>_<rounds>r_<clients>c[_tag]/`:
+
+| File | Content |
+|---|---|
+| `config.json` | algorithm, client settings, transport, timing, versions and summary |
+| `accuracy.npy`, `loss.npy` | mean over the clients, one value per round (round 0 is the initial model) |
+| `nodes/` | the same values for every client |
+| `confusion_matrix.npy` | final confusion matrix |
+| `plots/` | plots, if enabled |
+
+Runs are not tracked by git. The ones worth keeping are promoted to `evaluations/benchmarks/`, which is tracked.
+The `foedus-results` command works on both:
+
+```bash
+uv run foedus-results compare experiments/mnist                   # table of benchmarks and runs
+uv run foedus-results compare experiments/mnist --run latest      # last run against the benchmarks
+uv run foedus-results show <run> [--rounds 8 24] [--nodes]        # metrics of one run
+uv run foedus-results plot experiments/mnist [--runs] [--save DIR]
+uv run foedus-results promote experiments/mnist latest [--name N] # run -> benchmark
+uv run foedus-results combine <first_run> <resumed_run> <output>  # join two parts of a training
+```
+
+## Profiling
+
+With `server.enable_clients_profiling(True)` every client reports:
+
+| Value | Meaning |
+|---|---|
+| `training_n_instructions` | instructions executed by the training |
+| `training_execution_time` | total training time |
+| `max_ram_used` | maximum memory used |
+| `train_samples`, `test_samples` | size of the data |
+
+Counting the instructions slows the training down. Over TCP, the bytes exchanged with every client are always saved in
+`config.json`.
+
+## Limits
+
+- All the clients take part in every round. If one disconnects, the run stops.
+- A round lasts as long as its slowest client.
+
+The [roadmap](../ROADMAP.md) lists what is planned.

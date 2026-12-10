@@ -1,0 +1,32 @@
+# Changelog
+
+Versions follow [semantic versioning](https://semver.org). Planned work is in the [roadmap](ROADMAP.md).
+
+## 0.1.0 (unreleased)
+
+First version under the name foedus.
+
+### Added
+- The same server and client code runs as a simulation in one process or over TCP, with identical results for
+  seeded runs.
+- Ten aggregation algorithms: FedAvg, FedSGD, FedMiddleAvg, FedAvgMomentum, FedAdagrad, FedAdam, FedYogi, FedMedian,
+  FedTrimmedMean and FedRep.
+- Detection of clients that disconnect or stop answering over TCP.
+- Every run is saved with its configuration, timing and metrics; the `foedus-results` command compares, plots and
+  promotes runs to benchmarks.
+- Model and training settings are defined once, in a `TrainingConfig` shared by the clients and the centralized
+  baseline.
+- The server and the clients check at the first round that they are training the same model, and clients with different
+  training settings are reported.
+- Experiments: MNIST, BNCI2014_001, Ultracortex EEG and noisy clients.
+
+### Changed
+- The project is a Python package, `foedus`, managed with uv.
+- Local training and evaluation are about 3 to 6 times faster.
+
+### Fixed
+- FedSGD, FedAvgMomentum, FedAdagrad, FedAdam, FedYogi and FedRep now follow the original papers.
+- The server optimizers no longer apply their step to the BatchNormalization statistics, which are averaged.
+- The state of the client optimizer is reset at every round.
+- The regularization of the model is included in the training loss.
+- The reported loss is the mean over the samples, not over the batches.
