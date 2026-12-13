@@ -22,24 +22,24 @@ class FederatedClient:
     (foedus.transport) delivers the server's requests to fit() every round and to finish() at the end.
     """
 
-    def __init__(self, config: TrainingConfig, client_id: int | str, data: tuple, epochs: int = 1,
+    def __init__(self, config: TrainingConfig, client_id: int | str, data: tuple, local_epochs: int = 1,
                  info: dict | None = None):
         """
         :param config: model and training settings
         :param data: x_train, x_test, y_train, y_test, with one-hot encoded labels
-        :param epochs: local training epochs per round
+        :param local_epochs: training epochs per round
         :param info: extra information about this client saved with the results (e.g. data source, preprocessing)
         """
         self.id = client_id
         self._config = config
-        self._epochs = epochs
+        self._local_epochs = local_epochs
         self._info = dict(info or {})
         self.x_train, self.x_test, self.y_train, self.y_test = check_dataset(data)
         self._n_classes = self.y_train.shape[1]
         # per-client logger
         self.logger = logging.getLogger(f"{__name__}.client_{client_id}")
 
-        # random seed of this client (enable_op_determinism): data shuffling and TF random state
+        # random seed of this client (set_seed): data shuffling and TF random state
         self._seed = None
         self._rng = None
         self._prepared = False
@@ -247,7 +247,7 @@ class FederatedClient:
         elif self._local_update == LocalUpdate.FEDREP:
             self._fedrep_update()
         else:
-            self._run_epochs(self._model.trainable_variables, self._epochs, 'model')
+            self._run_epochs(self._model.trainable_variables, self._local_epochs, 'model')
             self.weights = self._model.get_weights()
 
         # evaluate the locally trained model
@@ -384,10 +384,11 @@ class FederatedClient:
                 check_same_model(describe_model(self._model), request.architecture, self.id)
             self._follow(request.instructions)
         self._update_weights(request.weights)
-        self._evaluate_model()
+        accuracy, loss = self._evaluate_model()[0]
         self._train_round()
         return ClientUpdate(client_id=self.id, weights=self.weights, gradients=self.gradients,
                             n_training_samples=len(self.y_train),
+                            evaluation=(float(accuracy), float(loss)),
                             settings=self._settings() if first_round else None)
 
     def finish(self, request: FinalModel) -> ClientReport:
@@ -468,9 +469,9 @@ class FederatedClient:
     def _settings(self) -> dict:
         """How this client trains, stored by the server in the run config.json."""
         # epochs actually run per round
-        epochs = {LocalUpdate.TRAIN: self._epochs, LocalUpdate.GRADIENT: 0,
-                  LocalUpdate.FEDREP: self._head_epochs + self._base_epochs}[self._local_update]
-        settings = {'local_update': str(self._local_update), 'epochs': epochs,
+        local_epochs = {LocalUpdate.TRAIN: self._local_epochs, LocalUpdate.GRADIENT: 0,
+                        LocalUpdate.FEDREP: self._head_epochs + self._base_epochs}[self._local_update]
+        settings = {'local_update': str(self._local_update), 'local_epochs': local_epochs,
                     'n_train_samples': len(self.y_train), 'n_test_samples': len(self.y_test),
                     'training': self._config.settings()}
         if self._local_update == LocalUpdate.FEDREP:
@@ -478,7 +479,7 @@ class FederatedClient:
                             head_arrays=self._head_arrays)
         return {**settings, **self._info}
 
-    def enable_op_determinism(self, seed: int = 1) -> None:
+    def set_seed(self, seed: int = 1) -> None:
         """
         Reproducible training: deterministic TF operations and a fixed random seed for this client (data shuffling,
         dropout, ...). Results then depend neither on the transport nor on the other clients in the same process.

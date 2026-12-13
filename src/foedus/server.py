@@ -44,10 +44,11 @@ class FederatedServer:
         self._seed = None
         self._clients_profiling_enabled = False
         self._evaluation_plots_enabled = True
-        # results: <evaluations_dir>/runs/<timestamp>_<algorithm>_<rounds>r_<clients>c[_tag]/
-        self._evaluations_dir = None  # default resolved lazily (see evaluations_dir)
+        # results: <results_dir>/runs/<timestamp>_<configuration or algorithm>_<rounds>r_<clients>c[_tag]/
+        self._results_dir = None  # default resolved lazily (see results_dir)
         self._run_tag = None
         self._run_metadata = {}
+        self._run_config = None
         self.last_run_path = None
         self.logger = logging.getLogger(__name__)
 
@@ -82,9 +83,9 @@ class FederatedServer:
                     settings = {update.client_id: update.settings or {} for update in updates}
                     self._warn_about_different_settings(settings)
                 round_ends.append(time.time())
-                self.logger.info("Round %d/%d completed", round_index + 1, self.number_rounds)
+                self._log_round(round_index, updates)
             if self._save_weights_path is not None:
-                self.save_federated_weights(self._save_weights_path)
+                self.save_global_weights(self._save_weights_path)
             final_model = FinalModel(self.weights)
             reports = transport.call_all(clients, lambda client: client.finish(final_model))
             traffic = {report.client_id: {'bytes_sent': client.bytes_sent, 'bytes_received': client.bytes_received}
@@ -98,13 +99,12 @@ class FederatedServer:
                   'wait_clients_s': round(t_connected - t_start, 2),
                   'federated_s': round(now - t_connected, 2),
                   'rounds_s': [round(b - a, 2) for a, b in zip(ends, ends[1:])]}
-        self.last_run_path = self._save_results(reports, settings, traffic, timing, transport.name)
+        self.last_run_path = self._save_results(reports, settings, traffic, timing, transport.name, architecture)
         return self.last_run_path
 
     def _initialize_federated_model(self) -> list:
         """
-        Initial weights of the global model, set by the "kernel_initializer" of the layers (reproducible with
-        enable_op_determinism).
+        Initial weights of the global model, set by the "kernel_initializer" of the layers (reproducible with set_seed).
         """
         if self._seed is not None:
             keras.utils.set_random_seed(self._seed)
@@ -113,11 +113,25 @@ class FederatedServer:
         return weights
 
     def _warn_about_different_settings(self, settings: dict) -> None:
-        """Clients may train with different settings on purpose, but also by mistake: make it visible."""
+        """
+        Clients may train with settings different from each other, or from the server's RunConfig, on purpose but also
+        by mistake: make it visible.
+        """
         differences = different_settings({client_id: client.get('training', {})
-                                          for client_id, client in settings.items()})
+                                          for client_id, client in settings.items()},
+                                         (self._run_config or {}).get('training'))
         if differences:
-            self.logger.warning("Clients are training with different settings:\n  %s", "\n  ".join(differences))
+            self.logger.warning("The training settings are not the same:\n  %s", "\n  ".join(differences))
+
+    def _log_round(self, round_index: int, updates: list[ClientUpdate]) -> None:
+        """
+        Progress of the run. The clients evaluate the model they receive, so the accuracy known at the end of a round
+        is the one of the model it started from (mean over the clients, as in the results).
+        """
+        accuracy, loss = np.mean([update.evaluation for update in updates], axis=0)
+        evaluated = f"model of round {round_index}" if round_index > 0 else "initial model"
+        self.logger.info("Round %d/%d completed (%s: accuracy %.4f, loss %.4f)", round_index + 1, self.number_rounds,
+                         evaluated, accuracy, loss)
 
     def _aggregate(self, updates: list[ClientUpdate]) -> None:
         """New global model from the clients' updates (always in client id order: the result is reproducible)."""
@@ -130,15 +144,16 @@ class FederatedServer:
         self.weights = list(self.aggregation_algorithm.aggregate_weights(by_client, self.weights))
 
     def _save_results(self, reports: list[ClientReport], settings: dict, traffic: dict, timing: dict,
-                      transport_name: str) -> str:
+                      transport_name: str, architecture: dict) -> str:
         """Metrics, run folder (config.json, arrays), log summary and plots."""
         evaluations = {report.client_id: report for report in reports}
         algorithm_name = type(self.aggregation_algorithm).__name__
         class_names = self._class_names or [str(i) for i in range(reports[0].cm_federated.shape[-1])]
         processed = MetricsCalculator(algorithm_name, self.number_rounds, class_names).process(evaluations)
-        store = RunStore(evaluations_dir=self.evaluations_dir, algorithm=self.aggregation_algorithm,
+        store = RunStore(results_dir=self.results_dir, algorithm=self.aggregation_algorithm,
                          number_clients=self.number_clients, number_rounds=self.number_rounds,
-                         tag=self._run_tag, metadata=self._run_metadata)
+                         tag=self._run_tag, metadata=self._run_metadata, run_config=self._run_config,
+                         architecture=architecture)
         path = store.save(processed, evaluations, settings, timing=timing, transport=transport_name, traffic=traffic)
 
         reporter = ResultsLogger(logger=self.logger)
@@ -162,20 +177,20 @@ class FederatedServer:
         self._evaluation_plots_enabled = value
 
     @property
-    def evaluations_dir(self) -> str:
+    def results_dir(self) -> str:
         """
         Base folder for the results. Default: 'evaluations' next to the program that is running (e.g.
-        experiments/mnist/evaluations), or in the current folder in an interactive session.
+        experiments/emnist/results), or in the current folder in an interactive session.
         """
-        if self._evaluations_dir is None:
+        if self._results_dir is None:
             program = getattr(sys.modules['__main__'], '__file__', None)
             base = os.path.dirname(os.path.abspath(program)) if program else os.getcwd()
-            self._evaluations_dir = os.path.join(base, "evaluations")
-        return self._evaluations_dir
+            self._results_dir = os.path.join(base, "results")
+        return self._results_dir
 
-    def set_evaluations_dir(self, path: str) -> None:
+    def set_results_dir(self, path: str) -> None:
         """Set the base folder where runs are saved (a 'runs/' subfolder is created inside)."""
-        self._evaluations_dir = os.path.abspath(path)
+        self._results_dir = os.path.abspath(path)
 
     def set_run_tag(self, tag: str | None) -> None:
         """Optional suffix of the run folder name (e.g. 'lr0.01', 'smoke')."""
@@ -185,13 +200,20 @@ class FederatedServer:
         """Extra information stored in the run config.json (dataset, notes, seed, ...)."""
         self._run_metadata.update(metadata)
 
+    def set_run_config(self, name: str, settings: dict) -> None:
+        """
+        Name and values of the configuration of this run, saved in config.json; the name is also the first part of the
+        run folder. Called by RunConfig.create_server.
+        """
+        self._run_config = {'name': name, **settings}
+
     def set_aggregation_algorithm(self, aggregation_algorithm: AggregationAlgorithm) -> None:
         """
         It sets the aggregation algorithm to use in the federated learning process.
         """
         self.aggregation_algorithm = aggregation_algorithm
 
-    def save_federated_weights(self, file_path) -> None:
+    def save_global_weights(self, file_path) -> None:
         """
         It saves the federated weights at the specified path.
         :param file_path: path where to save the weights
@@ -210,7 +232,7 @@ class FederatedServer:
         """
         self.weights = list(np.load(file_path, allow_pickle=True))
 
-    def enable_op_determinism(self, seed: int = 1) -> None:
+    def set_seed(self, seed: int = 1) -> None:
         """Reproducible runs: deterministic TF operations and the same initial global model (random seed)."""
         self._seed = seed
         tf.config.experimental.enable_op_determinism()

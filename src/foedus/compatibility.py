@@ -71,21 +71,27 @@ def check_same_model(client_model: dict, server_model: dict, client_id) -> None:
     raise ValueError(f"The model of client {client_id} is different from the server's:\n" + '\n'.join(lines))
 
 
-def different_settings(settings: dict) -> list[str]:
+def different_settings(settings: dict, server_settings: dict | None = None) -> list[str]:
     """
     Settings that are not the same for all the clients, one line each.
     :param settings: {client_id: TrainingConfig.settings()}
+    :param server_settings: the settings in the server's RunConfig, if it has one, compared with the clients' ones
     """
     flat = {client_id: _flatten(settings[client_id]) for client_id in sorted(settings, key=client_sort_key)}
+    server = _flatten(server_settings) if server_settings else None
     lines, changed = [], set()
-    for path in dict.fromkeys(path for client in flat.values() for path in client):
+    for path in dict.fromkeys(path for party in [*flat.values(), server or {}] for path in party):
         clients_by_value = {}
         for client_id, client in flat.items():
             clients_by_value.setdefault(client.get(path, _MISSING), []).append(str(client_id))
+        owners = {value: f"client {', '.join(ids)}" for value, ids in clients_by_value.items()}
+        if server is not None:
+            value = server.get(path, _MISSING)
+            owners[value] = f"{owners[value]} and the server" if value in owners else "the server"
         # the parameters of different optimizers (or losses) are not comparable: their names are enough
-        if len(clients_by_value) == 1 or path.split('.')[0].removesuffix('_params') in changed:
+        if len(owners) == 1 or path.split('.')[0].removesuffix('_params') in changed:
             continue
         changed.add(path)
         lines.append(f"{path.replace('_params.', ' ')}: " + ', '.join(
-            f"{value} (client {', '.join(ids)})" for value, ids in clients_by_value.items()))
+            f"{value} ({owner})" for value, owner in owners.items()))
     return lines

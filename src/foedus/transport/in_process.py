@@ -25,7 +25,7 @@ class InProcessTransport(ServerTransport):
     """
     Simulation in a single process, without network: fast and simple to debug, for experiments with many
     configurations. Clients run one at a time (a round lasts the sum of their times); results are the same as over
-    a network when the clients are seeded (FederatedClient.enable_op_determinism).
+    a network when the clients are seeded (FederatedClient.set_seed).
     """
     name = 'in_process'
 

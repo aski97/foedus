@@ -33,7 +33,7 @@ Two mitigations are compared:
 - **Clean data**: raw BNCI2014_001 trials (MOABB, 8–35 Hz, 22 channels, left vs right hand), one subject per client
   (9 clients). These recordings are good, and the BNCI experiment is the reference: FedAvg reaches 0.75.
 - **Defects**: injected into all the trials (train and test) of k clients, with the rates measured on the raw
-  Ultracortex recordings (`experiments/ultracortex_eeg/datasets/raw_qc.csv`):
+  Ultracortex recordings (`experiments/ultracortex_eeg/dataset/raw_qc.csv`):
   - every trial is rescaled in time by a real-duration / 3 s factor drawn from the Ultracortex files;
   - 15% of the trials become degenerate (all channels copies of one);
   - in the other trials, each channel is saturated with probability 36% or flat with probability 12%.
@@ -94,6 +94,6 @@ in `experiments/bnci2014_001/dataset/raw_cache/`.
 uv run python experiments/noisy_clients/study.py [--corrupted 0 2 4 6] [--seeds 0 1 2] [--workers 4]
 uv run python experiments/noisy_clients/study.py --summary   # only the table, from the saved results
 ```
-Every configuration is saved as a standard run in `evaluations/runs/` (not tracked). One line per run, with the
-final accuracy of every client, is appended to `evaluations/results.jsonl` (tracked). The table above comes from
-`results.jsonl`.
+Every configuration is saved as a standard run in `results/runs/` (not tracked). One line per run, with the
+final accuracy of every client, is appended to `results/summary.jsonl` (tracked). The table above comes from
+`summary.jsonl`.

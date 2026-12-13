@@ -32,7 +32,7 @@ class ScriptedClient(ClientProxy):
         if self.fail_at_round == len(self.requests):
             raise ClientUnavailable(f"client {self.client_id} disconnected")
         return ClientUpdate(self.client_id, [w + self.delta for w in request.weights], None, self.n_samples,
-                            settings={'epochs': 1, 'training': self.training})
+                            evaluation=(0.5, 1.0), settings={'local_epochs': 1, 'training': self.training})
 
     def finish(self, request):
         self.requests.append(request)
@@ -82,9 +82,9 @@ class TestFederatedServer(unittest.TestCase):
 
     def make_server(self, n_clients, rounds, algorithm=None):
         server = tiny_server(n_clients, rounds)
-        server.enable_op_determinism(seed=0)
+        server.set_seed(seed=0)
         server.enable_evaluations_plots(False)
-        server.set_evaluations_dir(self.tmp.name)
+        server.set_results_dir(self.tmp.name)
         if algorithm is not None:
             server.set_aggregation_algorithm(algorithm)
         return server
@@ -127,11 +127,11 @@ class TestFederatedServer(unittest.TestCase):
         self.assertEqual(config['transport'], 'scripted')
         self.assertEqual(config['clients']['1']['bytes_sent'], 100)
         self.assertEqual(config['clients']['2']['bytes_received'], 20)
-        self.assertEqual(config['clients']['2']['epochs'], 1)
+        self.assertEqual(config['clients']['2']['local_epochs'], 1)
         self.assertEqual(len(config['timing']['rounds_s']), rounds)
-        nodes = np.load(os.path.join(path, 'nodes', 'accuracy.npy'))
+        accuracies = np.load(os.path.join(path, 'clients', 'accuracy.npy'))
         expected = np.linspace(0.1, 0.9, rounds + 1)
-        np.testing.assert_allclose(nodes, [expected + 0.01, expected + 0.02])  # rows in client id order
+        np.testing.assert_allclose(accuracies, [expected + 0.01, expected + 0.02])  # rows in client id order
 
     def test_clients_with_different_training_settings_are_reported_after_the_first_round(self):
         clients = [ScriptedClient(1, training=tiny_config().settings()),
@@ -149,7 +149,7 @@ class TestFederatedServer(unittest.TestCase):
 
     def test_class_names_default_to_numbers(self):
         server = FederatedServer(tiny_model, 1, 1)
-        server.set_evaluations_dir(self.tmp.name)
+        server.set_results_dir(self.tmp.name)
         path = server.run(ScriptedTransport([ScriptedClient(1)]))  # the plots need the names
         self.assertTrue(os.listdir(os.path.join(path, 'plots')))
 

@@ -6,8 +6,8 @@ Motivation, design, results and conclusions: README.md in this folder.
 Usage:
     uv run python experiments/noisy_clients/study.py [--corrupted 0 2 4 6] [--seeds 0 1 2] [--workers 4]
     uv run python experiments/noisy_clients/study.py --summary
-Every configuration is saved as a standard run in evaluations/runs/; one line per run is appended to
-evaluations/results.jsonl and the table is printed at the end.
+Every configuration is saved as a standard run in results/runs/; one line per run is appended to
+results/summary.jsonl and the table is printed at the end.
 """
 import argparse
 import csv
@@ -15,19 +15,19 @@ import json
 import os
 import sys
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from multiprocessing import get_context
 
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXPERIMENTS = os.path.dirname(HERE)
-BNCI_DIR = os.path.join(EXPERIMENTS, "bnci2014_001")  # model and training settings of the BNCI experiment
-QC_CSV = os.path.join(EXPERIMENTS, "ultracortex_eeg", "datasets", "raw_qc.csv")
+BNCI_DIR = os.path.join(EXPERIMENTS, "bnci2014_001")  # model and configuration of the BNCI experiment
+QC_CSV = os.path.join(EXPERIMENTS, "ultracortex_eeg", "dataset", "raw_qc.csv")
 RAW_CACHE = os.path.join(BNCI_DIR, "dataset", "raw_cache")
-EVALUATIONS = os.path.join(HERE, "evaluations")
-RESULTS = os.path.join(EVALUATIONS, "results.jsonl")
+RESULTS = os.path.join(HERE, "results")
+SUMMARY = os.path.join(RESULTS, "summary.jsonl")
 SUBJECTS = list(range(1, 10))
-ROUNDS = 32
 ALGORITHM_PARAMS = {"FedAvg": {}, "FedMedian": {}, "FedTrimmedMean": {"trim_fraction": 0.3}}
 # a channel whose std is below 1% of a good channel's std carries no signal; the reference is the 75th percentile of
 # the channel stds, a good channel as long as at least a quarter of the channels work (the median is not enough)
@@ -156,9 +156,9 @@ def run(config: dict) -> dict:
     sys.path.insert(0, BNCI_DIR)
     import keras
     from sklearn.model_selection import train_test_split
-    from client import LOCAL_EPOCHS
-    from model import CLASSES, TRAINING_CONFIG, build_model
-    from foedus import ALGORITHMS, FederatedClient, FederatedServer
+    from config import BASE
+    from model import CLASSES
+    from foedus import ALGORITHMS
     from foedus.results.store import load_result
     from foedus.transport import InProcessTransport
 
@@ -166,6 +166,9 @@ def run(config: dict) -> dict:
     rates = defect_rates()
     corrupted = set(rng.permutation(SUBJECTS)[:config["n_corrupted"]].tolist())  # nested across n_corrupted
 
+    run_config = replace(BASE, number_clients=len(SUBJECTS), seed=config["seed"],
+                         algorithm=ALGORITHMS[config["algorithm"]],
+                         algorithm_params=ALGORITHM_PARAMS[config["algorithm"]])
     clients = []
     for subject in SUBJECTS:
         x, y, channels = load_raw(subject)
@@ -178,22 +181,18 @@ def run(config: dict) -> dict:
             x_test, _ = quality_control(x_test, channels, drop=False)  # every test trial is still evaluated
         f_train, f_test = features(x_train, x_test)
         labels = [keras.utils.to_categorical(y, len(CLASSES)) for y in (y_train, y_test)]
-        clients.append(FederatedClient(TRAINING_CONFIG, subject, (f_train, f_test, *labels), LOCAL_EPOCHS))
+        clients.append(run_config.create_client(subject, (f_train, f_test, *labels)))
 
-    for client in clients:
-        client.enable_op_determinism(config["seed"])
-    server = FederatedServer(build_model, len(clients), ROUNDS, class_names=CLASSES)
-    server.enable_op_determinism(config["seed"])
-    server.set_aggregation_algorithm(ALGORITHMS[config["algorithm"]](**ALGORITHM_PARAMS[config["algorithm"]]))
+    server = run_config.create_server(config["algorithm"], class_names=CLASSES)
     server.set_run_tag(f"noisy{config['n_corrupted']}_qc{int(config['quality_control'])}_s{config['seed']}")
     server.set_run_metadata(dataset="BNCI2014_001 raw, Ultracortex-like defects", study="noisy_clients",
                             corrupted_subjects=sorted(corrupted), **config)
     server.enable_evaluations_plots(False)
-    server.set_evaluations_dir(EVALUATIONS)
+    server.set_results_dir(RESULTS)
     run_path = server.run(InProcessTransport(clients))
 
     is_corrupted = np.array([s in corrupted for s in SUBJECTS])
-    accuracy = load_result(run_path)["nodes_accuracy"]  # (clients in id order, rounds + 1)
+    accuracy = load_result(run_path)["clients_accuracy"]  # (clients in id order, rounds + 1)
     return {**config, "corrupted_subjects": sorted(corrupted), "run": os.path.basename(run_path),
             "clean_accuracy": float(accuracy[~is_corrupted, -1].mean()),
             "corrupted_accuracy": float(accuracy[is_corrupted, -1].mean()) if is_corrupted.any() else None,
@@ -247,19 +246,19 @@ def main():
     parser.add_argument("--summary", action="store_true", help="Only print the summary of the saved results")
     args = parser.parse_args()
     if args.summary:
-        summarize([json.loads(line) for line in open(RESULTS)])
+        summarize([json.loads(line) for line in open(SUMMARY)])
         return
 
     for subject in SUBJECTS:  # download/cache the raw data once, before the parallel runs
         load_raw(subject)
     configs = [{"n_corrupted": k, "quality_control": qc, "algorithm": a, "seed": s}
                for k in args.corrupted for qc in (False, True) for a in args.algorithms for s in args.seeds]
-    os.makedirs(os.path.dirname(RESULTS), exist_ok=True)
+    os.makedirs(RESULTS, exist_ok=True)
     results = []
     with ProcessPoolExecutor(args.workers, mp_context=get_context("spawn"), initializer=_worker_init) as pool:
         for result in pool.map(run, configs):
             results.append(result)
-            with open(RESULTS, "a") as f:
+            with open(SUMMARY, "a") as f:
                 f.write(json.dumps(result) + "\n")
             print(f"{result['n_corrupted']} corrupted, QC {result['quality_control']}, {result['algorithm']}, "
                   f"seed {result['seed']}: clean {result['clean_accuracy']:.3f}", flush=True)

@@ -1,40 +1,34 @@
 import argparse
+from dataclasses import replace
 
-from foedus import ALGORITHMS, FederatedServer
 from foedus.transport import InProcessTransport, TcpServerTransport
-from model import CLASSES, build_model
-
-
-# parameters that depend on this model; the other defaults follow the reference papers.
-# FedRep is not applicable: the model is a single layer, there is no shared representation.
-ALGORITHM_PARAMS = {}
+from config import CONFIGS
+from model import CLASSES
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument('--clients', type=int, default=9, help='Number of clients to wait for')
-    parser.add_argument('--rounds', type=int, default=32, help='Number of federated rounds')
-    parser.add_argument('--algo', default='FedAvg', choices=ALGORITHMS, help='Aggregation algorithm')
-    parser.add_argument('--tag', default=None, help='Suffix for the run folder in evaluations/runs/')
+    parser.add_argument('--config', default='FedAvg', choices=CONFIGS, help='Configuration of the run (config.py)')
+    parser.add_argument('--clients', type=int, help='Number of clients (default: the one in the configuration)')
+    parser.add_argument('--rounds', type=int, help='Number of rounds (default: the one in the configuration)')
+    parser.add_argument('--tag', help='Suffix for the run folder in results/runs/')
     parser.add_argument('--inprocess', action='store_true',
-                        help='Run the clients (default settings) in this process instead of waiting for them on TCP')
+                        help='Run the clients in this process instead of waiting for them on TCP')
     args = parser.parse_args()
 
     server_address = ('localhost', 12345)
 
+    config = CONFIGS[args.config]
+    config = replace(config, number_clients=args.clients or config.number_clients,
+                     number_rounds=args.rounds or config.number_rounds)
+
     # Server creation and execution
-    server = FederatedServer(build_model, args.clients, args.rounds, class_names=CLASSES)
-    server.set_aggregation_algorithm(ALGORITHMS[args.algo](**ALGORITHM_PARAMS.get(args.algo, {})))
+    server = config.create_server(args.config, class_names=CLASSES)
     server.set_run_tag(args.tag)
     server.set_run_metadata(dataset='BNCI2014_001')
-    server.enable_op_determinism()
-    server.enable_clients_profiling(False)
     server.enable_evaluations_plots(False)
     if args.inprocess:
         from client import make_client
-        clients = [make_client(subject) for subject in range(1, args.clients + 1)]
-        for client in clients:
-            client.enable_op_determinism()
-        server.run(InProcessTransport(clients))
+        server.run(InProcessTransport([make_client(i, config) for i in range(1, config.number_clients + 1)]))
     else:
         server.run(TcpServerTransport(server_address))

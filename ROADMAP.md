@@ -18,6 +18,11 @@ Ideas without a version are in the [backlog](#backlog).
 - [ ] Checkpoints, to resume an interrupted run
 - [ ] New algorithms for heterogeneous data: FedProx and SCAFFOLD
 
+**Running experiments**
+- [ ] Stop conditions: target accuracy reached, no more improvement, time limit
+- [ ] Studies: run several configurations and seeds with one command, and summarize them in a table
+- [ ] Search of the best parameters on validation data
+
 **Library**
 - [ ] Simpler interface for writing a custom aggregation algorithm
 - [ ] Logging configured by the application, not by the library

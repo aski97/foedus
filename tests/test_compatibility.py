@@ -82,6 +82,11 @@ class TestDifferentSettings(unittest.TestCase):
         self.assertEqual(self.differences(loss=keras.losses.CategoricalCrossentropy(label_smoothing=0.1)),
                          ['loss label_smoothing: 0.0 (client 0, 2), 0.1 (client 10)'])
 
+    def test_settings_of_the_server_are_compared_with_the_clients(self):
+        clients = {0: tiny_config().settings(), 1: tiny_config(batch_size=4).settings()}
+        self.assertEqual(different_settings(clients, tiny_config().settings()),
+                         ['batch_size: 8 (client 0 and the server), 4 (client 1)'])
+
     def test_different_optimizers_are_reported_without_their_parameters(self):
         self.assertEqual(self.differences(optimizer=keras.optimizers.SGD(0.1)),
                          ['optimizer: Adam (client 0, 2), SGD (client 10)'])

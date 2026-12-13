@@ -1,68 +1,22 @@
 import argparse
-import os
 
-import numpy as np
-from pyriemann.estimation import Covariances
-from pyriemann.tangentspace import TangentSpace
-from sklearn.preprocessing import StandardScaler
-
-from foedus import FederatedClient
+from foedus import FederatedClient, RunConfig
 from foedus.transport import TcpClientTransport
-from model import TRAINING_CONFIG
-
-# minimum rank (out of 16 channels) of a usable trial; the data is average-referenced, so a good trial has 15
-MIN_TRIAL_RANK = 5
+from config import CONFIGS
+from data import load_subject
 
 
-def regularized_covariances(x: np.ndarray, ridge: float = 1e-3) -> np.ndarray:
-    """
-    Ledoit-Wolf covariances plus a ridge relative to their mean eigenvalue: every matrix is positive definite,
-    as the tangent space requires, also for rank-deficient trials (average reference, identical or zero channels).
-    """
-    cov = Covariances(estimator='lwf').transform(x)
-    scale = np.trace(cov, axis1=1, axis2=2)[:, None, None] / cov.shape[1]
-    return cov + ridge * (scale + 1e-12) * np.eye(cov.shape[1])
-
-
-def load_subject(subject: int) -> tuple:
-    """Tangent-space features of one subject: x_train, x_test, y_train, y_test."""
-    folder_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "datasets", "dataset_2_0", str(subject))
-
-    x_train = np.load(f"{folder_path}/x_train.npy")
-    x_test = np.load(f"{folder_path}/x_test.npy")
-    y_train = np.load(f"{folder_path}/y_train.npy")
-    y_test = np.load(f"{folder_path}/y_test.npy")
-
-    # Trials whose channels carry almost no independent signal (failed acquisitions: identical or all-zero
-    # channels) are dropped from training only; the test set is kept unchanged.
-    keep = np.array([np.linalg.matrix_rank(trial) >= MIN_TRIAL_RANK for trial in x_train])
-    x_train, y_train = x_train[keep], y_train[keep]
-
-    # Per-channel standardization with the training statistics
-    scaler = StandardScaler()
-    x_train = scaler.fit_transform(x_train.reshape(-1, x_train.shape[-1])).reshape(x_train.shape)
-    x_test = scaler.transform(x_test.reshape(-1, x_test.shape[-1])).reshape(x_test.shape)
-
-    # Covariances and Tangent Space
-    ts = TangentSpace()
-    x_train = ts.fit_transform(regularized_covariances(x_train))
-    x_test = ts.transform(regularized_covariances(x_test))
-
-    return x_train, x_test, y_train, y_test
-
-
-def make_client(client_id: int) -> FederatedClient:
-    return FederatedClient(TRAINING_CONFIG, client_id, load_subject(client_id), epochs=50)
+def make_client(client_id: int, config: RunConfig) -> FederatedClient:
+    return config.create_client(client_id, load_subject(client_id))
 
 
 if __name__ == "__main__":
     # get arguments from the console
     parser = argparse.ArgumentParser()
     parser.add_argument('id', type=int, help='Client ID')
+    parser.add_argument('--config', default='FedAvg', choices=CONFIGS, help='The same configuration as the server')
     args = parser.parse_args()
 
     server_address = ('localhost', 12345)
 
-    client = make_client(args.id)
-    client.enable_op_determinism()
-    TcpClientTransport(server_address).run(client)
+    TcpClientTransport(server_address).run(make_client(args.id, CONFIGS[args.config]))

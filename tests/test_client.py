@@ -25,7 +25,7 @@ class TestClientConstruction(unittest.TestCase):
         update = client.fit(GlobalModel(initial, FedAvg().client_instructions()))
         report = client.finish(FinalModel(update.weights))
         self.assertFalse(all(np.array_equal(a, b) for a, b in zip(update.weights, initial)))  # it trained
-        self.assertEqual((update.settings['epochs'], update.settings['training']['batch_size']), (1, 32))
+        self.assertEqual((update.settings['local_epochs'], update.settings['training']['batch_size']), (1, 32))
         # 3 classes, taken from the labels; the 10 test samples are classified in both evaluations
         self.assertEqual(report.cm_federated.shape, (2, 3, 3))
         accuracy = report.evaluation_federated[:, 0]

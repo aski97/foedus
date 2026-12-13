@@ -1,6 +1,4 @@
 import os
-import sys
-from dataclasses import replace
 
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 import numpy as np
@@ -9,11 +7,9 @@ from pyriemann.tangentspace import TangentSpace
 from sklearn.preprocessing import StandardScaler
 
 from foedus.centralized import CentralizedLearning
-
-# data and model of the experiment folder
-EXPERIMENT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, EXPERIMENT_DIR)
-from model import CLASSES, TRAINING_CONFIG  # noqa: E402
+from config import BASE, CENTRALIZED_EPOCHS, CENTRALIZED_TRAINING
+from data import DATASET_DIR
+from model import CLASSES
 
 
 def load_dataset() -> tuple:
@@ -22,9 +18,9 @@ def load_dataset() -> tuple:
     x_test_all = []
     y_test_all = []
 
-    for i in range(6):
+    for i in range(BASE.number_clients):
 
-        path_dataset = os.path.join(EXPERIMENT_DIR, "datasets", "dataset_2_0", str(i))
+        path_dataset = os.path.join(DATASET_DIR, str(i))
 
         x_train = np.load(f"{path_dataset}/x_train.npy")
         x_test = np.load(f"{path_dataset}/x_test.npy")
@@ -60,8 +56,7 @@ def load_dataset() -> tuple:
 
 
 if __name__ == "__main__":
-    # larger batches than the clients: the data of all the subjects together
-    centralized_model = CentralizedLearning(replace(TRAINING_CONFIG, batch_size=64), load_dataset(), epochs=124,
+    centralized_model = CentralizedLearning(CENTRALIZED_TRAINING, load_dataset(), epochs=CENTRALIZED_EPOCHS,
                                             class_names=CLASSES)
     centralized_model.enable_op_determinism()
     centralized_model.enable_profiling(False)

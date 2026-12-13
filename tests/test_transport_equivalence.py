@@ -22,7 +22,7 @@ N_CLIENTS, ROUNDS = 3, 3
 def seeded_clients(ids):
     clients = [tiny_client(i) for i in ids]
     for client in clients:
-        client.enable_op_determinism(seed=1)
+        client.set_seed(seed=1)
     return clients
 
 
@@ -34,9 +34,9 @@ class TestTransportEquivalence(unittest.TestCase):
 
     def make_server(self, algorithm_factory):
         server = tiny_server(N_CLIENTS, ROUNDS)
-        server.enable_op_determinism(seed=1)
+        server.set_seed(seed=1)
         server.enable_evaluations_plots(False)
-        server.set_evaluations_dir(self.tmp.name)
+        server.set_results_dir(self.tmp.name)
         server.set_aggregation_algorithm(algorithm_factory())
         return server
 
@@ -73,7 +73,7 @@ class TestTransportEquivalence(unittest.TestCase):
         for x, y in zip(weights_a, weights_b):
             np.testing.assert_array_equal(x, y)
         result_a, result_b = load_result(path_a), load_result(path_b)
-        for key in ('nodes_accuracy', 'nodes_loss', 'confusion_matrix'):
+        for key in ('clients_accuracy', 'clients_loss', 'confusion_matrix'):
             np.testing.assert_array_equal(result_a[key], result_b[key])
 
     def test_tcp_and_in_process_give_identical_runs(self):

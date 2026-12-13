@@ -21,13 +21,13 @@ class MetricsCalculator:
         Processes the clients' reports ({client_id: ClientReport}) into aggregate metrics.
         
         Returns:
-            A dictionary with 'accuracy_avg', 'loss_avg', 'accuracy_per_node', 'loss_per_node' and 'cm_mean'.
+            A dictionary with 'accuracy_avg', 'loss_avg', 'accuracy_per_client', 'loss_per_client' and 'cm_mean'.
         """
         logger.debug("Calculating average metrics...")
-        accuracy_per_node = self._metric_per_node('accuracy', client_evaluations)
-        loss_per_node = self._metric_per_node('loss', client_evaluations)
-        accuracy_avg = np.mean(accuracy_per_node, axis=0)
-        loss_avg = np.mean(loss_per_node, axis=0)
+        accuracy_per_client = self._metric_per_client('accuracy', client_evaluations)
+        loss_per_client = self._metric_per_client('loss', client_evaluations)
+        accuracy_avg = np.mean(accuracy_per_client, axis=0)
+        loss_avg = np.mean(loss_per_client, axis=0)
         
         logger.debug("Calculating average confusion matrix...")
         cm_mean = self._calculate_average_confusion_matrix(client_evaluations)
@@ -35,12 +35,12 @@ class MetricsCalculator:
         return {
             "accuracy_avg": accuracy_avg,
             "loss_avg": loss_avg,
-            "accuracy_per_node": accuracy_per_node,
-            "loss_per_node": loss_per_node,
+            "accuracy_per_client": accuracy_per_client,
+            "loss_per_client": loss_per_client,
             "cm_mean": cm_mean
         }
 
-    def _metric_per_node(self, metric_type: str, values: dict) -> np.ndarray:
+    def _metric_per_client(self, metric_type: str, values: dict) -> np.ndarray:
         """
         Returns the metric of the federated model for each client and round: shape (n_clients, n_rounds + 1).
         Clients are ordered by id. Saving is done by RunStore.

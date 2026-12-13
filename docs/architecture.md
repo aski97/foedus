@@ -26,13 +26,14 @@ different machines for a deployment; a new communication protocol only needs a n
 
 `FederatedServer.run(transport)`:
 
-1. builds the initial global model (reproducible with `enable_op_determinism`);
+1. builds the initial global model (reproducible with `set_seed`);
 2. `transport.connect(number_clients)` waits for the clients and returns one `ClientProxy` per client;
 3. for every round: sends `GlobalModel` to every client with `transport.call_all`, aggregates the `ClientUpdate`s
    in client id order (so the result does not depend on the connection order) and replaces the global model.
    The first `GlobalModel` also carries the instructions for the clients (profiling and the local update required by
    the aggregation algorithm, `AggregationAlgorithm.client_instructions()`) and a description of the server's model;
-   the first `ClientUpdate` carries the settings of the client;
+   the first `ClientUpdate` carries the settings of the client. Every `ClientUpdate` also carries the accuracy and the
+   loss of the model the client received, so the server can follow the training while it runs;
 4. sends `FinalModel`, collects the `ClientReport`s, closes the transport and saves the run (`results/`).
 
 `FederatedClient` answers:
@@ -51,15 +52,19 @@ Each party builds its model from its own code. `compatibility.py` checks them at
 
 - the client compares its model with the server's description and raises an error if they differ. Weights with the same
   shapes are not enough: two networks with different activations could be averaged, but the result is meaningless;
-- the server compares the training settings of the clients and logs a warning if they differ, because it can be a
-  choice.
+- the server compares the training settings of the clients, and those of its `RunConfig` if it has one, and logs a
+  warning if they differ, because it can be a choice.
 
 `TrainingConfig` (`training.py`) holds the model and the training settings. The server receives only the model: the
 optimizer of the clients does not concern it.
 
+`RunConfig` (`run_config.py`) describes a whole run: the `TrainingConfig`, the number of clients and rounds, the
+algorithm and the seed. It creates the server and the clients, which do not depend on it. It does not contain the data
+and the transport, so the same configuration works in a simulation and over a network.
+
 ## Reproducibility
 
-`enable_op_determinism(seed)` makes TF operations deterministic and gives each party its own random state:
+`set_seed(seed)` makes TF operations deterministic and gives each party its own random state:
 
 - the server sets the seed right before building the initial model;
 - every client sets the seed in `prepare()`, before building its model (e.g. dropout seeds), and

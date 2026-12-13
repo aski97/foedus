@@ -1,14 +1,15 @@
 """
 Storage layout for the results of federated simulations.
 
-    <evaluations_dir>/
+    <results_dir>/
         benchmarks/                       # tracked by git: reference results to beat
             FedAvg_64r_10c/
                 config.json               # how the result was produced + summary
                 accuracy.npy  loss.npy    # federated model, mean over clients, one value per round (round 0 = initial model)
                 confusion_matrix.npy      # mean confusion matrix of the last round (if available)
-                nodes/accuracy.npy        # shape (n_clients, n_rounds + 1)
-                nodes/loss.npy
+                model.json                # description of the trained model
+                clients/accuracy.npy      # shape (n_clients, n_rounds + 1)
+                clients/loss.npy
                 plots/*.png               # (optional)
         runs/                             # ignored by git: one folder per execution
             2026-12-08_221530_FedAvg_2r_3c/ ...
@@ -32,13 +33,14 @@ logger = logging.getLogger(__name__)
 BENCHMARKS = "benchmarks"
 RUNS = "runs"
 CONFIG = "config.json"
+MODEL = "model.json"
 
 
 # --------------------------------------------------------------------------- helpers
 
-def result_name(algorithm: str, rounds: int, clients: int, tag: str | None = None) -> str:
-    name = f"{algorithm}_{rounds}r_{clients}c"
-    return f"{name}_{tag}" if tag else name
+def result_name(name: str, rounds: int, clients: int, tag: str | None = None) -> str:
+    """:param name: name of the configuration, or of the algorithm for the runs without one"""
+    return f"{name}_{rounds}r_{clients}c" + (f"_{tag}" if tag else "")
 
 
 def summarize(accuracy, loss) -> dict:
@@ -110,20 +112,28 @@ def _versions() -> dict:
 class RunStore:
     """Creates the folder of a new run and writes its results."""
 
-    def __init__(self, evaluations_dir: str, algorithm, number_clients: int, number_rounds: int,
-                 tag: str | None = None, metadata: dict | None = None):
-        self.evaluations_dir = os.path.abspath(evaluations_dir)
+    def __init__(self, results_dir: str, algorithm, number_clients: int, number_rounds: int,
+                 tag: str | None = None, metadata: dict | None = None, run_config: dict | None = None,
+                 architecture: dict | None = None):
+        """
+        :param run_config: the RunConfig of the run as plain values ('name' included), if it was created from one
+        :param architecture: description of the model (describe_model)
+        """
+        self.results_dir = os.path.abspath(results_dir)
         self.algorithm = algorithm
         self.algorithm_name = algorithm.__class__.__name__
         self.number_clients = number_clients
         self.number_rounds = number_rounds
         self.metadata = dict(metadata or {})
+        self.run_config = run_config
+        self.architecture = architecture
         self.created_at = _dt.datetime.now()
+        name = run_config["name"] if run_config else self.algorithm_name
         stamp = self.created_at.strftime("%Y-%m-%d_%H%M%S")
-        self.path = os.path.join(self.evaluations_dir, RUNS,
-                                 f"{stamp}_{result_name(self.algorithm_name, number_rounds, number_clients, tag)}")
+        self.path = os.path.join(self.results_dir, RUNS,
+                                 f"{stamp}_{result_name(name, number_rounds, number_clients, tag)}")
         os.makedirs(self.plots_dir, exist_ok=True)
-        os.makedirs(os.path.join(self.path, "nodes"), exist_ok=True)
+        os.makedirs(os.path.join(self.path, "clients"), exist_ok=True)
 
     @property
     def plots_dir(self) -> str:
@@ -140,8 +150,8 @@ class RunStore:
         acc, loss = processed_data["accuracy_avg"], processed_data["loss_avg"]
         np.save(os.path.join(self.path, "accuracy.npy"), acc)
         np.save(os.path.join(self.path, "loss.npy"), loss)
-        np.save(os.path.join(self.path, "nodes", "accuracy.npy"), processed_data["accuracy_per_node"])
-        np.save(os.path.join(self.path, "nodes", "loss.npy"), processed_data["loss_per_node"])
+        np.save(os.path.join(self.path, "clients", "accuracy.npy"), processed_data["accuracy_per_client"])
+        np.save(os.path.join(self.path, "clients", "loss.npy"), processed_data["loss_per_client"])
         if processed_data.get("cm_mean") is not None:
             np.save(os.path.join(self.path, "confusion_matrix.npy"), processed_data["cm_mean"])
 
@@ -157,6 +167,7 @@ class RunStore:
         config = {
             "name": os.path.basename(self.path),
             "created_at": self.created_at.isoformat(timespec="seconds"),
+            "run_config": _jsonable(self.run_config),
             "algorithm": {"name": self.algorithm_name, "params": algorithm_params(self.algorithm)},
             "number_clients": self.number_clients,
             "number_rounds": self.number_rounds,
@@ -166,10 +177,13 @@ class RunStore:
             "summary": summarize(acc, loss),
             "timing": _jsonable(timing or {}),
             "versions": _versions(),
-            "git": _git_info(self.evaluations_dir if os.path.isdir(self.evaluations_dir) else os.getcwd()),
+            "git": _git_info(self.results_dir if os.path.isdir(self.results_dir) else os.getcwd()),
         }
         with open(os.path.join(self.path, CONFIG), "w") as f:
             json.dump(config, f, indent=2)
+        if self.architecture is not None:
+            with open(os.path.join(self.path, MODEL), "w") as f:
+                json.dump(self.architecture, f, indent=2)
         logger.info("Results saved in %s", self.path)
         return self.path
 
@@ -190,8 +204,8 @@ def load_result(path: str) -> dict:
         "config": config,
         "accuracy": opt("accuracy.npy"),
         "loss": opt("loss.npy"),
-        "nodes_accuracy": opt("nodes", "accuracy.npy"),
-        "nodes_loss": opt("nodes", "loss.npy"),
+        "clients_accuracy": opt("clients", "accuracy.npy"),
+        "clients_loss": opt("clients", "loss.npy"),
         "confusion_matrix": opt("confusion_matrix.npy"),
     }
     if result["accuracy"] is not None and result["loss"] is not None:
@@ -201,8 +215,8 @@ def load_result(path: str) -> dict:
     return result
 
 
-def list_results(evaluations_dir: str, kind: str = BENCHMARKS) -> list[dict]:
-    base = os.path.join(evaluations_dir, kind)
+def list_results(results_dir: str, kind: str = BENCHMARKS) -> list[dict]:
+    base = os.path.join(results_dir, kind)
     if not os.path.isdir(base):
         return []
     return [load_result(os.path.join(base, d)) for d in sorted(os.listdir(base))
@@ -210,13 +224,14 @@ def list_results(evaluations_dir: str, kind: str = BENCHMARKS) -> list[dict]:
 
 
 def promote_run(run_path: str, name: str | None = None) -> str:
-    """Copy a run into <evaluations_dir>/benchmarks/<name> (default: name without the timestamp)."""
+    """Copy a run into <results_dir>/benchmarks/<name> (default: name without the timestamp)."""
     run_path = os.path.abspath(run_path)
-    evaluations_dir = os.path.dirname(os.path.dirname(run_path))
+    results_dir = os.path.dirname(os.path.dirname(run_path))
     cfg = load_result(run_path)["config"]
     if name is None:
-        name = result_name(cfg["algorithm"]["name"], cfg["number_rounds"], cfg["number_clients"])
-    dest = os.path.join(evaluations_dir, BENCHMARKS, name)
+        config_name = (cfg.get("run_config") or {}).get("name")
+        name = result_name(config_name or cfg["algorithm"]["name"], cfg["number_rounds"], cfg["number_clients"])
+    dest = os.path.join(results_dir, BENCHMARKS, name)
     if os.path.exists(dest):
         raise FileExistsError(f"Benchmark '{dest}' already exists: choose another name")
     shutil.copytree(run_path, dest)

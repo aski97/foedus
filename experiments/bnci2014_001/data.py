@@ -1,4 +1,4 @@
-"""Per-subject BNCI2014_001 data (tangent-space features saved by save_dataset.py), shared by the clients and the
+"""Per-subject BNCI2014_001 data (tangent-space features saved by prepare_dataset.py), shared by the clients and the
 centralized baseline so that both use exactly the same train/test splits."""
 import os
 import sys
@@ -22,7 +22,7 @@ def load_subject(subject: int) -> tuple:
     """
     folder = os.path.join(DATASET_DIR, str(subject))
     if not os.path.isdir(folder):
-        sys.exit(f"Error: '{folder}' folder doesn't exist, run save_dataset.py first: uv run python save_dataset.py")
+        sys.exit(f"Error: '{folder}' folder doesn't exist, create it with: uv run python prepare_dataset.py")
 
     x = np.load(os.path.join(folder, "data.npy"))
     y = np.where(np.load(os.path.join(folder, "labels.npy")) == 'left_hand', 0, 1)

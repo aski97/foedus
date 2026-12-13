@@ -71,7 +71,7 @@ class TestServerWithMisbehavingClient(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         server = tiny_server(1, 3)
         server.enable_evaluations_plots(False)
-        server.set_evaluations_dir(tmp.name)
+        server.set_results_dir(tmp.name)
         transport = TcpServerTransport(('localhost', 0), **transport_options)
         outcome = {}
 

@@ -35,13 +35,13 @@ def tiny_config(**changes):
 
 def tiny_client(client_id=0, data=None, **config_changes):
     return FederatedClient(tiny_config(**config_changes), client_id, tiny_data(client_id) if data is None else data,
-                           epochs=2)
+                           local_epochs=2)
 
 
 def prepared_client(instructions=None, **kwargs):
     """Seeded client ready for a local update, as after the first message of the server."""
     client = tiny_client(**kwargs)
-    client.enable_op_determinism(seed=0)
+    client.set_seed(seed=0)
     client.prepare()
     if instructions:
         client._set_local_update(instructions)

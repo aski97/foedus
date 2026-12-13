@@ -1,7 +1,5 @@
-"""Model and training settings of the BNCI2014_001 experiment, shared by clients, server and centralized baseline."""
+"""Model of the BNCI2014_001 experiment. How it is trained is in config.py."""
 from tensorflow import keras
-
-from foedus import TrainingConfig
 
 N_FEATURES = 253  # tangent-space vector of a 22x22 covariance matrix: 22 * 23 / 2
 CLASSES = ['left', 'right']
@@ -17,10 +15,3 @@ def build_model() -> keras.Model:
         keras.Input(shape=(N_FEATURES,)),
         keras.layers.Dense(len(CLASSES), activation='softmax', kernel_regularizer=keras.regularizers.L2(1e-3)),
     ])
-
-
-TRAINING_CONFIG = TrainingConfig(
-    model=build_model,
-    optimizer=keras.optimizers.SGD(learning_rate=0.01),
-    loss=keras.losses.CategoricalCrossentropy(),
-)

@@ -1,7 +1,5 @@
-"""Model and training settings of the MNIST experiment, shared by clients, server and centralized baseline."""
+"""Model of the EMNIST experiment. How it is trained is in config.py."""
 from tensorflow import keras
-
-from foedus import TrainingConfig
 
 CLASSES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
 
@@ -19,10 +17,3 @@ def build_model() -> keras.Model:
         keras.layers.Dense(84, activation='relu'),
         keras.layers.Dense(len(CLASSES), activation='softmax')
     ])
-
-
-TRAINING_CONFIG = TrainingConfig(
-    model=build_model,
-    optimizer=keras.optimizers.Adam(learning_rate=0.002),
-    loss=keras.losses.CategoricalCrossentropy(),
-)

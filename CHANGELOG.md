@@ -16,9 +16,12 @@ First version under the name foedus.
   promotes runs to benchmarks.
 - Model and training settings are defined once, in a `TrainingConfig` shared by the clients and the centralized
   baseline.
+- `RunConfig` describes a whole run (training, clients, rounds, algorithm, seed). An experiment lists its configurations
+  by name, and every run is saved with its configuration and its model.
+- The server logs the accuracy of the global model during the run.
 - The server and the clients check at the first round that they are training the same model, and clients with different
   training settings are reported.
-- Experiments: MNIST, BNCI2014_001, Ultracortex EEG and noisy clients.
+- Experiments: EMNIST, BNCI2014_001, Ultracortex EEG and noisy clients.
 
 ### Changed
 - The project is a Python package, `foedus`, managed with uv.

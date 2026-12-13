@@ -19,7 +19,7 @@ Columns of the output CSV:
 
 Usage:
     uv run python experiments/ultracortex_eeg/qc.py [--raw-dir ~/tests_tff/Ultracortex-EEG-2024-Dataset/raw_data]
-                                                    [--out experiments/ultracortex_eeg/datasets/raw_qc.csv]
+                                                    [--out experiments/ultracortex_eeg/dataset/raw_qc.csv]
 """
 import argparse
 import csv
@@ -81,7 +81,7 @@ def trial_qc(path: str) -> dict:
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--raw-dir", default=os.path.expanduser("~/tests_tff/Ultracortex-EEG-2024-Dataset/raw_data"))
-    parser.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "datasets",
+    parser.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "dataset",
                                                       "raw_qc.csv"))
     args = parser.parse_args()
 

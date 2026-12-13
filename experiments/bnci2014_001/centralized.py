@@ -1,12 +1,9 @@
-import os
-import sys
-
 import numpy as np
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # experiment folder: data, model
-from data import SUBJECTS, load_subject
-from model import CLASSES, TRAINING_CONFIG
 from foedus.centralized import CentralizedLearning
+from config import BASE, CENTRALIZED_EPOCHS
+from data import SUBJECTS, load_subject
+from model import CLASSES
 
 
 def load_dataset() -> tuple:
@@ -16,7 +13,8 @@ def load_dataset() -> tuple:
 
 
 if __name__ == "__main__":
-    centralized_model = CentralizedLearning(TRAINING_CONFIG, load_dataset(), epochs=20, class_names=CLASSES)
+    centralized_model = CentralizedLearning(BASE.training, load_dataset(), epochs=CENTRALIZED_EPOCHS,
+                                            class_names=CLASSES)
     centralized_model.enable_op_determinism()
     centralized_model.enable_profiling(False)
     centralized_model.enable_evaluations_plots(True)

@@ -64,7 +64,7 @@ Formulas, parameters and papers are in [docs/algorithms.md](docs/algorithms.md).
 
 | Experiment | Task | Clients |
 |---|---|---|
-| [MNIST](experiments/mnist/README.md) | Handwritten digits, one writer per client | 10 |
+| [EMNIST](experiments/emnist/README.md) | Handwritten digits, one writer per client | 10 |
 | [BNCI2014_001](experiments/bnci2014_001/README.md) | Imagined hand movements from EEG, one subject per client | 9 |
 | [Ultracortex EEG](experiments/ultracortex_eeg/README.md) | The same task with a low-cost headset and real acquisition defects | 6 |
 | [Noisy clients](experiments/noisy_clients/README.md) | Effect of clients with defective data | 9 |

@@ -11,7 +11,7 @@ OpenBCI Ultracortex (16 dry electrodes).
 ## Data quality
 
 `qc.py` checks every raw recording of the
-[original dataset](https://github.com/aski97/Ultracortex-EEG-2024-Dataset) and writes `datasets/raw_qc.csv`. Only 261
+[original dataset](https://github.com/aski97/Ultracortex-EEG-2024-Dataset) and writes `dataset/raw_qc.csv`. Only 261
 of the 924 trials are usable. The main defects are:
 
 - **Timing**: trials of nominally 3 seconds last from about 2.2 to about 9 seconds.
@@ -25,6 +25,9 @@ Requires `uv sync --extra eeg`. From this folder:
 ```bash
 uv run python server.py --inprocess
 ```
+
+All the settings are in [config.py](config.py). `centralized.py` trains the same model on the data of all the subjects
+together.
 
 Over TCP, start `uv run python server.py` and then `./start_clients.sh`, which opens every client in its own xterm
 window.

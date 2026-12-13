@@ -8,6 +8,7 @@ How to write a server and its clients, run them and read the results. For a comp
 * [Client](#client)
 * [Server](#server)
 * [Running](#running)
+* [Run configurations](#run-configurations)
 * [Centralized baseline](#centralized-baseline)
 * [Reproducible runs](#reproducible-runs)
 * [Results](#results)
@@ -60,7 +61,7 @@ slow_device = replace(config, batch_size=8)
 ## Client
 
 ```python
-client = FederatedClient(config, client_id=0, data=(x_train, x_test, y_train, y_test), epochs=5)
+client = FederatedClient(config, client_id=0, data=(x_train, x_test, y_train, y_test), local_epochs=5)
 ```
 
 | Argument | Value | Default |
@@ -68,7 +69,7 @@ client = FederatedClient(config, client_id=0, data=(x_train, x_test, y_train, y_
 | `config` | training configuration | required |
 | `client_id` | number or name, different for every client | required |
 | `data` | `x_train, x_test, y_train, y_test`, with one-hot labels | required |
-| `epochs` | local epochs per round | 1 |
+| `local_epochs` | training epochs per round | 1 |
 | `info` | dictionary saved with the results | empty |
 
 The training data is shuffled at every epoch; `shuffle_dataset_each_epoch(False)` disables it.
@@ -94,7 +95,7 @@ Optional settings, to call before `run`:
 | `load_initial_weights(path)` | Start from a saved model |
 | `enable_evaluations_plots(value)` | Save the plots of the run (default: enabled) |
 | `enable_clients_profiling(value)` | Measure the cost of the clients (default: disabled) |
-| `set_evaluations_dir(path)` | Where the runs are saved (default: `evaluations/` next to the program) |
+| `set_results_dir(path)` | Where the runs are saved (default: `results/` next to the program) |
 | `set_run_tag(tag)` | Suffix of the run's folder |
 | `set_run_metadata(**metadata)` | Extra information saved with the run |
 
@@ -108,8 +109,8 @@ first round foedus checks them:
 | Difference | What happens |
 |---|---|
 | Model | The client stops before training and lists the differences. Over TCP they are shown on the client; the server only sees that it disconnected |
-| Optimizer, loss, metric, batch size | The training continues. The server logs a warning, and the settings of every client are saved with the run |
-| Epochs | Nothing: every client can have its own |
+| Optimizer, loss, metric, batch size | The training continues. The server logs a warning if the clients differ from each other or from its [run configuration](#run-configurations). The settings of every client are saved with the run |
+| Local epochs | Nothing: every client can have its own |
 
 ## Running
 
@@ -142,6 +143,46 @@ client does not answer in time. To add another protocol see [Architecture](archi
 > TCP messages are serialized with pickle and are neither encrypted nor authenticated: use them only between machines
 > you trust.
 
+## Run configurations
+
+To compare several ways of training, describe each one with a `RunConfig` and give it a name. `dataclasses.replace`
+derives a configuration from another, so that only the differences are written:
+
+```python
+from dataclasses import replace
+
+from foedus import RunConfig
+from foedus.aggregation import FedAdam
+
+BASE = RunConfig(training=config, number_clients=5, number_rounds=20, local_epochs=5, seed=1)
+
+CONFIGS = {
+    "FedAvg": BASE,
+    "FedAdam": replace(BASE, algorithm=FedAdam, algorithm_params={"learning_rate": 0.03}),
+    "FedAvg_long": replace(BASE, number_rounds=100),
+}
+```
+
+| Field | Value | Default |
+|---|---|---|
+| `training` | [training configuration](#training-configuration) | required |
+| `number_clients`, `number_rounds` | size and length of the training | required |
+| `local_epochs` | training epochs of a client in each round; not used by FedSGD and FedRep | 1 |
+| `algorithm`, `algorithm_params` | class of the algorithm and its parameters | FedAvg |
+| `seed` | makes the run [reproducible](#reproducible-runs) | not set |
+
+A configuration creates the server and the clients:
+
+```python
+for name, run_config in CONFIGS.items():
+    server = run_config.create_server(name)
+    clients = [run_config.create_client(i, load_data(i)) for i in range(run_config.number_clients)]
+    server.run(InProcessTransport(clients))
+```
+
+The name and the values of the configuration are saved with the results. Over TCP, server and clients must use the same
+configuration.
+
 ## Centralized baseline
 
 To know how much the federation costs in accuracy, train the same model on all the data together, with the same
@@ -157,31 +198,34 @@ Here `epochs` is the length of the whole training. The results are printed and p
 
 ## Reproducible runs
 
-Call `enable_op_determinism(seed)` on the server and on every client. The result then does not depend on the transport
-or on the order of the clients.
+Call `set_seed(seed)` on the server and on every client, or use the `seed` of a
+[run configuration](#run-configurations). The result then does not depend on the transport or on the order of the
+clients.
 
 ## Results
 
-`server.run` returns the folder of the run, `evaluations/runs/<timestamp>_<algorithm>_<rounds>r_<clients>c[_tag]/`:
+`server.run` returns the folder of the run, `results/runs/<timestamp>_<name>_<rounds>r_<clients>c[_tag]/`. The name is
+the one of the [run configuration](#run-configurations), or the algorithm.
 
 | File | Content |
 |---|---|
-| `config.json` | algorithm, client settings, transport, timing, versions and summary |
+| `config.json` | run configuration (as requested), algorithm, client settings, transport, timing, versions and summary |
+| `model.json` | layers and parameters of the model |
 | `accuracy.npy`, `loss.npy` | mean over the clients, one value per round (round 0 is the initial model) |
-| `nodes/` | the same values for every client |
+| `clients/` | the same values for every client |
 | `confusion_matrix.npy` | final confusion matrix |
 | `plots/` | plots, if enabled |
 
-Runs are not tracked by git. The ones worth keeping are promoted to `evaluations/benchmarks/`, which is tracked.
+Runs are not tracked by git. The ones worth keeping are promoted to `results/benchmarks/`, which is tracked.
 The `foedus-results` command works on both:
 
 ```bash
-uv run foedus-results compare experiments/mnist                   # table of benchmarks and runs
-uv run foedus-results compare experiments/mnist --run latest      # last run against the benchmarks
-uv run foedus-results show <run> [--rounds 8 24] [--nodes]        # metrics of one run
-uv run foedus-results plot experiments/mnist [--runs] [--save DIR]
-uv run foedus-results promote experiments/mnist latest [--name N] # run -> benchmark
-uv run foedus-results combine <first_run> <resumed_run> <output>  # join two parts of a training
+uv run foedus-results compare experiments/emnist                   # table of benchmarks and runs
+uv run foedus-results compare experiments/emnist --run latest      # last run against the benchmarks
+uv run foedus-results show <run> [--rounds 8 24] [--clients]       # metrics of one run
+uv run foedus-results plot experiments/emnist [--runs] [--save DIR]
+uv run foedus-results promote experiments/emnist latest [--name N] # run -> benchmark
+uv run foedus-results combine <first_run> <resumed_run> <output>   # join two parts of a training
 ```
 
 ## Profiling
