@@ -8,11 +8,11 @@ class ResultsLogger:
         self.logger = logger
 
     def log_summary(self, processed_data: dict):
-        """Logs the final federated model performance summary."""
+        """Logs the performance of the final model summary."""
         try:
-            self.logger.info("Average accuracy of final federated model: %s", processed_data['accuracy_avg'][-1])
-            self.logger.info("Average loss of final federated model: %s", processed_data['loss_avg'][-1])
-            self.logger.info("Average Confusion Matrix of final federated model (Percentage):\n%s", processed_data['cm_mean'])
+            self.logger.info("Average accuracy of the final model: %s", processed_data['accuracy_avg'][-1])
+            self.logger.info("Average loss of the final model: %s", processed_data['loss_avg'][-1])
+            self.logger.info("Average Confusion Matrix of the final model (Percentage):\n%s", processed_data['cm_mean'])
         except (KeyError, IndexError) as e:
             self.logger.error("Error logging summary, data may be incomplete: %s", e)
 

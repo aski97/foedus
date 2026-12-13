@@ -36,4 +36,5 @@ CONFIGS = {
     'FedTrimmedMean': replace(BASE, algorithm=FedTrimmedMean),
 }
 
-CENTRALIZED_EPOCHS = 20
+# As long as the federation: number_rounds * local_epochs epochs. Another length: replace(BASE, number_rounds=...)
+CENTRALIZED = BASE

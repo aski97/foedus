@@ -1,6 +1,4 @@
 """Configurations of the Ultracortex experiment: choose one with `server.py --config NAME`."""
-from dataclasses import replace
-
 from tensorflow import keras
 
 from foedus import RunConfig, TrainingConfig
@@ -24,6 +22,5 @@ CONFIGS = {
     'FedAvg': BASE,
 }
 
-# larger batches than the clients: the data of all the subjects together
-CENTRALIZED_TRAINING = replace(BASE.training, batch_size=64)
-CENTRALIZED_EPOCHS = 124
+# As long as the federation: number_rounds * local_epochs epochs. Another length: replace(BASE, number_rounds=...)
+CENTRALIZED = BASE

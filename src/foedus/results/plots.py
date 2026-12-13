@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 class PlotGenerator:
     """
-    Generates all plots for federated learning evaluation and saves them as PNG files in `output_dir`. They are
+    Generates all evaluation plots of a run and saves them as PNG files in `output_dir`. They are
     not shown (a window would block the end of the run): figures are created without pyplot, so no GUI backend
     is involved, also when the server runs in a thread.
     """
@@ -76,12 +76,12 @@ class PlotGenerator:
         self._finish(fig, f"{metric_type}_per_client")
 
     def _plot_average_metric(self, metric_type: str, values: np.ndarray):
-        """Plots the federated average of a metric over rounds."""
+        """Plots the average of a metric over the clients, for each round."""
         rounds = list(range(len(values)))
         fig = Figure()
         ax = fig.subplots()
-        fig.suptitle(f'Average {metric_type.capitalize()} of Federated Model per Round')
-        ax.plot(rounds, values, label='Federated Model (Avg)', marker='o')
+        fig.suptitle(f'Average {metric_type.capitalize()} per Round')
+        ax.plot(rounds, values, label='Mean of the clients', marker='o')
         ax.set_xlabel('Rounds')
         ax.set_ylabel(f'{metric_type.capitalize()}')
         ax.legend()

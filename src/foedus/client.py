@@ -6,10 +6,9 @@ os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 import numpy as np
 import tensorflow as tf
 from tensorflow import keras
-from sklearn.metrics import confusion_matrix
 from .compatibility import check_same_model, describe_model
 from .messages import ClientReport, ClientUpdate, FinalModel, GlobalModel, LocalUpdate
-from .training import TrainingConfig, check_dataset, regularization_loss
+from .training import ModelTrainer, TrainingConfig, check_dataset, regularization_loss, shuffle_together
 import time
 
 # Configure module-level logging with a sensible default. The application can reconfigure if needed.
@@ -71,11 +70,9 @@ class FederatedClient:
         self.confusion_matrix_training_model = np.empty((0, self._n_classes, self._n_classes), dtype=float)
 
         self._model = None
-        self._train_steps = {}  # compiled train step per set of trained variables
+        self._trainer = None
         self._gradient_step = None
         self._initial_optimizer_state = []  # (variable, value) of every optimizer variable right after build
-        # compiled per instance (a tf.function on the method would be shared and retraced by every client object)
-        self._test_step = tf.function(self._inference, reduce_retracing=True)
 
         # local update requested by the server's aggregation algorithm (sent with the first global model)
         self._local_update = LocalUpdate.TRAIN
@@ -129,28 +126,6 @@ class FederatedClient:
         self._model.set_weights(weights)
         self.logger.debug("Local model weights updated (n_weights=%d)", len(weights))
 
-    def _get_train_step(self, variables: list):
-        """
-        Compiled optimization step that updates only `variables` and returns the predictions, so the caller
-        never runs the model again in eager mode. reduce_retracing: the last, smaller batch does not trigger a new
-        trace. One step is compiled and cached per set of variables.
-        """
-        key = tuple(id(v) for v in variables)
-        if key not in self._train_steps:
-            model, loss_fn = self._model, self._config.loss
-
-            @tf.function(reduce_retracing=True)
-            def train_step(x, y):
-                with tf.GradientTape() as tape:
-                    predictions = model(x, training=True)
-                    objective = loss_fn(y, predictions) + regularization_loss(model)
-                gradients = tape.gradient(objective, variables)
-                model.optimizer.apply_gradients(zip(gradients, variables))
-                return predictions
-
-            self._train_steps[key] = train_step
-        return self._train_steps[key]
-
     def _reset_optimizer_state(self) -> None:
         """
         Start a local training from a fresh optimizer, as assumed by FedAvg/FedOpt (TFF re-creates the client
@@ -160,10 +135,6 @@ class FederatedClient:
         """
         for variable, value in self._initial_optimizer_state:
             variable.assign(value)
-
-    def _inference(self, x):
-        """Forward pass in inference mode: loss, metric and confusion matrix are computed from its output."""
-        return self._model(x, training=False)
 
     def _full_gradient(self) -> list:
         """
@@ -263,33 +234,15 @@ class FederatedClient:
         if epochs <= 0 or not variables:
             return
         self.logger.info("Starting training [%s]: epochs=%d batch_size=%d", phase, epochs, self._config.batch_size)
-        train_step = self._get_train_step(variables)
 
         for epoch in range(epochs):
             epoch_start = time.time() if self._profiling_sample_per_epoch else None
             if self._shuffle_dataset_each_epoch:
-                indices = np.arange(self.x_train.shape[0])
-                self._rng.shuffle(indices)
-                self.x_train = self.x_train[indices]
-                self.y_train = self.y_train[indices]
+                self.x_train, self.y_train = shuffle_together(self._rng, self.x_train, self.y_train)
                 self.logger.debug("Shuffled training dataset for epoch %d", epoch + 1)
 
-            batch_predictions = []
-
-            # Iterate over the batches of the dataset.
-            for step in range(0, len(self.x_train), self._config.batch_size):
-                x_batch = self.x_train[step:step + self._config.batch_size]
-                y_batch = self.y_train[step:step + self._config.batch_size]
-
-                batch_predictions.append(train_step(x_batch, y_batch))
-
-            # Epoch metrics from the predictions of the training steps (mean over samples, not over batches)
-            epoch_predictions = tf.concat(batch_predictions, axis=0)
-            epoch_loss = float(self._config.loss(self.y_train, epoch_predictions))
-            epoch_accuracy = self._config.create_metric()
-            epoch_accuracy.update_state(self.y_train, epoch_predictions)
-
-            self.logger.info("[%s] Epoch %d result: Loss=%.6f Accuracy=%.6f", phase, epoch + 1, epoch_loss, float(epoch_accuracy.result()))
+            accuracy, loss = self._trainer.train_epoch(self.x_train, self.y_train, variables)
+            self.logger.info("[%s] Epoch %d result: Loss=%.6f Accuracy=%.6f", phase, epoch + 1, loss, accuracy)
 
             # per-epoch profiling sample
             if self._profiling_sample_per_epoch:
@@ -321,24 +274,8 @@ class FederatedClient:
             is_evaluating_fm = True
 
         # model is always self._model (the federated or the locally trained weights are loaded in it)
-        batch_predictions = []
-        for step in range(0, len(self.x_test), self._config.batch_size):
-            batch_predictions.append(self._test_step(self.x_test[step:step + self._config.batch_size]))
-
-        y_pred = tf.concat(batch_predictions, axis=0).numpy()
-        test_loss = float(self._config.loss(self.y_test, y_pred))  # mean over samples
-        test_accuracy = self._config.create_metric()
-        test_accuracy.update_state(self.y_test, y_pred)
-        test_accuracy = float(test_accuracy.result())
-
+        test_accuracy, test_loss, cm_percentage = self._trainer.evaluate(self.x_test, self.y_test)
         self.logger.info("Test Loss: %.6f, Test Accuracy: %.6f", test_loss, test_accuracy)
-
-        # Confusion Matrix (from the same predictions)
-        cm = confusion_matrix(np.argmax(self.y_test, axis=1), np.argmax(y_pred, axis=1), normalize="true",
-                              labels=list(range(self._n_classes)))
-
-        cm_percentage = np.round(cm, 2)
-
         self.logger.info("Confusion Matrix (Percentage):\n%s", cm_percentage)
 
         evaluation_data = np.array([[test_accuracy, test_loss]])
@@ -373,6 +310,7 @@ class FederatedClient:
         # own generator for data shuffling: clients sharing a process do not draw from the same sequence
         self._rng = np.random.RandomState(self._seed)
         self._model = self._load_compiled_model()
+        self._trainer = ModelTrainer(self._model, self._config)
         self._prepared = True
 
     def fit(self, request: GlobalModel) -> ClientUpdate:

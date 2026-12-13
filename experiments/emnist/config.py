@@ -37,4 +37,5 @@ CONFIGS = {
     'FedRep': replace(BASE, algorithm=FedRep, algorithm_params={'n_head_arrays': 2}),
 }
 
-CENTRALIZED_EPOCHS = 40
+# As long as the federation: number_rounds * local_epochs epochs. Another length: replace(BASE, number_rounds=...)
+CENTRALIZED = BASE

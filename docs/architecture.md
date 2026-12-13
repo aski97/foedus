@@ -62,6 +62,14 @@ optimizer of the clients does not concern it.
 algorithm and the seed. It creates the server and the clients, which do not depend on it. It does not contain the data
 and the transport, so the same configuration works in a simulation and over a network.
 
+## Centralized baseline
+
+`CentralizedLearning` (`centralized.py`) takes the same `RunConfig` and the data of the same clients. It shares with the
+federation everything that could make the comparison unfair:
+
+- `ModelTrainer` (`training.py`), the training loop and the evaluation, also used by `FederatedClient`;
+- `RecordedRun` (`results/recorded_run.py`), which saves the results, also used by `FederatedServer`.
+
 ## Reproducibility
 
 `set_seed(seed)` makes TF operations deterministic and gives each party its own random state:

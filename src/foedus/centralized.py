@@ -1,244 +1,88 @@
-import os
-
-os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
+"""Centralized baseline: how well the model would learn if the data of the clients could be put together."""
+import time
 
 import numpy as np
 import tensorflow as tf
-from sklearn.metrics import confusion_matrix
+from tensorflow import keras
 
-from .training import TrainingConfig, check_dataset, regularization_loss
+from .compatibility import describe_model
+from .messages import ClientReport, client_sort_key
+from .results.recorded_run import RecordedRun
+from .results.store import CENTRALIZED
+from .run_config import RunConfig
+from .training import ModelTrainer, check_dataset, shuffle_together
 
 
-class CentralizedLearning:
-    """Training on all the data in one place: the baseline of a federation that uses the same TrainingConfig."""
+class CentralizedLearning(RecordedRun):
+    """
+    Trains one model on the data of all the clients and evaluates it on each of them, as a federation does, so the
+    results can be compared. A round is `local_epochs` epochs on all the data followed by an evaluation, without any
+    aggregation: the optimizer keeps its state for the whole run and the algorithm of the configuration is ignored.
+    """
 
-    def __init__(self, config: TrainingConfig, data: tuple, epochs: int, class_names: list[str] | None = None):
+    def __init__(self, config: RunConfig, data: dict, class_names: list[str] | None = None):
         """
-        :param data: x_train, x_test, y_train, y_test, with one-hot encoded labels
+        :param config: the configuration of the federation; with another number_rounds the baseline is shorter or longer
+        :param data: {client_id: (x_train, x_test, y_train, y_test)}, the same data of the clients
         :param class_names: names shown in the confusion matrix (default: the class numbers)
         """
+        super().__init__(config.number_clients, config.number_rounds, class_names)
+        if len(data) != config.number_clients:
+            raise ValueError(f"The configuration has {config.number_clients} clients, the data {len(data)}")
         self._config = config
-        self._epochs = epochs
-        self.x_train, self.x_test, self.y_train, self.y_test = check_dataset(data)
-        self._class_names = class_names or [str(i) for i in range(self.y_train.shape[1])]
+        self._data = {client_id: check_dataset(data[client_id]) for client_id in sorted(data, key=client_sort_key)}
+        self.set_run_config(CENTRALIZED, {key: value for key, value in config.settings().items()
+                                          if key not in ('algorithm', 'algorithm_params')})
 
-        self._profiling = False
-        self._evaluation_plots_enabled = True
-        self._model = None
-        self._shuffle_dataset_each_epoch = True
-        self._train_accuracies = []
-        self._train_losses = []
-        self._test_accuracies = []
-        self._test_losses = []
-
-    def _load_compiled_model(self):
-        """ It loads the model to be trained"""
-        model = self._config.create_compiled_model()
-        model.summary()
-
-        return model
-
-    @tf.function(reduce_retracing=True)
-    def _train_step(self, x, y):
+    def run(self) -> str:
         """
-        One optimization step compiled as a graph. Returns the predictions, so the epoch loss and metric
-        do not need a second (eager) forward pass. reduce_retracing: the last, smaller batch does not retrace.
+        Train, evaluate and save the results.
+        :return: folder of the saved run
         """
-        with tf.GradientTape() as tape:
-            predictions = self._model(x, training=True)
-            objective = self._config.loss(y, predictions) + regularization_loss(self._model)
+        start = time.time()
+        if self._config.seed is not None:
+            # same seed, same initial model as the federation
+            keras.utils.set_random_seed(self._config.seed)
+            tf.config.experimental.enable_op_determinism()
+        rng = np.random.RandomState(self._config.seed)
+        model = self._config.training.create_compiled_model()
+        trainer = ModelTrainer(model, self._config.training)
+        x_train, y_train = (np.concatenate([data[i] for data in self._data.values()]) for i in (0, 2))
 
-        gradients = tape.gradient(objective, self._model.trainable_variables)
-        self._model.optimizer.apply_gradients(zip(gradients, self._model.trainable_variables))
-        return predictions
+        evaluations = [self._evaluate(trainer)]
+        rounds_s = []
+        for round_index in range(self.number_rounds):
+            round_start = time.time()
+            for _ in range(self._config.local_epochs):
+                x_train, y_train = shuffle_together(rng, x_train, y_train)
+                trainer.train_epoch(x_train, y_train)
+            evaluations.append(self._evaluate(trainer))
+            rounds_s.append(round(time.time() - round_start, 2))
+            accuracy, loss = np.mean([evaluation[:2] for evaluation in evaluations[-1]], axis=0, dtype=float)
+            self.logger.info("Round %d/%d completed (accuracy %.4f, loss %.4f)", round_index + 1, self.number_rounds,
+                             accuracy, loss)
 
-    def _train_model(self) -> None:
-        """ It trains the model."""
-        if self._model is None:
-            self._model = self._load_compiled_model()
+        settings = {client_id: {'n_train_samples': len(data[0]), 'n_test_samples': len(data[1])}
+                    for client_id, data in self._data.items()}
+        timing = {'total_s': round(time.time() - start, 2), 'rounds_s': rounds_s}
+        self.last_run_path = self._record(self._reports(evaluations), {'name': CENTRALIZED, 'params': {}}, settings,
+                                          timing, describe_model(model))
+        return self.last_run_path
 
-        for epoch in range(self._epochs):
-            print(f"Epoch {epoch + 1}/{self._epochs}")
+    def _evaluate(self, trainer: ModelTrainer) -> list[tuple]:
+        """(accuracy, loss, confusion matrix) of the current model on the test set of every client."""
+        return [trainer.evaluate(x_test, y_test) for _, x_test, _, y_test in self._data.values()]
 
-            if self._shuffle_dataset_each_epoch:
-                indices = np.arange(self.x_train.shape[0])
-                np.random.shuffle(indices)
-                self.x_train = self.x_train[indices]
-                self.y_train = self.y_train[indices]
-
-            batch_predictions = []
-
-            # Iterate over the batches of the dataset.
-            for step in range(0, len(self.x_train), self._config.batch_size):
-                x_batch = self.x_train[step:step + self._config.batch_size]
-                y_batch = self.y_train[step:step + self._config.batch_size]
-
-                batch_predictions.append(self._train_step(x_batch, y_batch))
-
-            # Epoch metrics from the predictions of the training steps (mean over samples, not over batches)
-            epoch_predictions = tf.concat(batch_predictions, axis=0)
-            train_loss = np.float32(self._config.loss(self.y_train, epoch_predictions))
-            epoch_accuracy = self._config.create_metric()
-            epoch_accuracy.update_state(self.y_train, epoch_predictions)
-            train_accuracy = epoch_accuracy.result().numpy()
-            self._train_losses.append(train_loss)
-            self._train_accuracies.append(train_accuracy)
-
-            # Evaluation on test set
-            test_loss, test_accuracy, _ = self._run_test_set()
-            self._test_losses.append(test_loss)
-            self._test_accuracies.append(test_accuracy)
-
-            print(
-                f"Epoch {epoch + 1}: Train Loss: {train_loss}, Train Accuracy: {train_accuracy}, Test Loss: {test_loss}, Test Accuracy: {test_accuracy}")
-
-        # evaluate model
-        self._evaluate_model(self._model)
-
-    @tf.function(reduce_retracing=True)
-    def _test_step(self, x):
-        """Compiled forward pass (inference mode): loss, metric and confusion matrix are computed from its output."""
-        return self._model(x, training=False)
-
-    def _run_test_set(self) -> tuple:
-        """
-        One compiled pass over the test set.
-        :return: (loss, metric value, predictions as numpy array)
-        """
-        batch_predictions = []
-        for step in range(0, len(self.x_test), self._config.batch_size):
-            batch_predictions.append(self._test_step(self.x_test[step:step + self._config.batch_size]))
-
-        y_pred = tf.concat(batch_predictions, axis=0).numpy()
-        test_loss = np.float32(self._config.loss(self.y_test, y_pred))  # mean over samples
-        metric = self._config.create_metric()
-        metric.update_state(self.y_test, y_pred)
-        return test_loss, metric.result().numpy(), y_pred
-
-    def _evaluate_model(self, model):
-        # model is self._model: loss, metric and confusion matrix come from the same compiled pass
-        test_loss, test_accuracy, y_pred = self._run_test_set()
-
-        print(f"Test Loss: {test_loss}, Test Accuracy: {test_accuracy}")
-
-        cm = confusion_matrix(np.argmax(self.y_test, axis=1), np.argmax(y_pred, axis=1), normalize="true",
-                              labels=list(range(len(self._class_names))))
-
-        cm_percentage = np.round(cm, 2)
-
-        # Print Confusion Matrix
-        print("Confusion Matrix (Percentage):")
-        print(cm_percentage)
-
-        if self._evaluation_plots_enabled:
-            self._plot_metrics()
-            self._plot_confusion_matrix(cm_percentage, self._class_names)
-
-    @staticmethod
-    def _plot_confusion_matrix(values, classes):
-        import matplotlib.pyplot as plt
-        import itertools
-
-        plt.imshow(values, interpolation='nearest', cmap=plt.colormaps["Reds"])
-        plt.title("Confusion matrix")
-        plt.colorbar()
-        tick_marks = np.arange(len(classes))
-        plt.xticks(tick_marks, classes, rotation=45)
-        plt.yticks(tick_marks, classes)
-
-        thresh = values.max() / 2.
-        for i, j in itertools.product(range(values.shape[0]), range(values.shape[1])):
-            color = "white" if values[i, j] > thresh else "black"
-            plt.text(j, i, str(values[i, j]), horizontalalignment="center", color=color)
-
-        plt.tight_layout()
-        plt.ylabel('True label')
-        plt.xlabel('Predicted label')
-        plt.show()
-
-    def _plot_metrics(self):
-        from matplotlib import pyplot as plt
-
-        epochs_range = range(1, self._epochs + 1)
-
-        # Plot accuracy
-        plt.figure(figsize=(14, 5))
-        plt.subplot(1, 2, 1)
-        plt.plot(epochs_range, self._train_accuracies, label='Train Accuracy')
-        plt.plot(epochs_range, self._test_accuracies, label='Test Accuracy')
-        plt.xlabel('Epoch')
-        plt.ylabel('Accuracy')
-        plt.legend(loc='lower right')
-        plt.title('Train and Test Accuracy')
-
-        # Plot loss
-        plt.subplot(1, 2, 2)
-        plt.plot(epochs_range, self._train_losses, label='Train Loss')
-        plt.plot(epochs_range, self._test_losses, label='Test Loss')
-        plt.xlabel('Epoch')
-        plt.ylabel('Loss')
-        plt.legend(loc='upper right')
-        plt.title('Train and Test Loss')
-
-        plt.show()
-
-    def run(self):
-
-        import time
-        start_time = time.time()
-        if self._profiling:
-            import psutil
-            import resource
-            import trace
-
-            print("Tracing active")
-
-            tracer = trace.Trace(
-                count=True,
-                trace=False,
-                timing=True)
-
-            tracer.runfunc(self._train_model)
-
-            stats = tracer.results()
-
-            n_instructions = sum(stats.counts.values())
-
-            print("Number of called instructions:", n_instructions)
-            # Get value of used memory
-            used_memory = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-            # KB to GB
-            used_memory_gb = used_memory / (1024.0 * 1024.0)
-
-            print("Used memory:", used_memory_gb, "GB")
-            process = psutil.Process()
-            memory_info = process.memory_info()
-            print(f"RSS (Resident Set Size): {memory_info.rss / (1024 ** 2)} MB")
-        else:
-            self._train_model()
-
-        execution_time = time.time() - start_time
-        print("Execution time:", execution_time, "seconds")
-
-    def enable_profiling(self, value: bool) -> None:
-        """
-        It enables the profiling of the KPIs
-        """
-        self._profiling = value
-
-    @staticmethod
-    def enable_op_determinism() -> None:
-        """ The training process uses deterministic operation in order to have the same experimental results"""
-        seed = 1
-        tf.keras.utils.set_random_seed(seed)  # sets seeds for base-python, numpy and tf
-        tf.config.experimental.enable_op_determinism()
-
-    def enable_evaluations_plots(self, value: bool) -> None:
-        """
-        If enabled it plots graphs of the evaluation data
-        """
-        self._evaluation_plots_enabled = value
-
-    def shuffle_dataset_each_epoch(self, value: bool) -> None:
-        """If True it shuffles the training dataset randomly before each epoch."""
-        self._shuffle_dataset_each_epoch = value
+    def _reports(self, evaluations: list) -> list[ClientReport]:
+        """The evaluations of every round in the form used by the clients of a federation, which here do not train."""
+        reports = []
+        for client_id, of_client in zip(self._data, zip(*evaluations)):
+            matrices = np.array([matrix for _, _, matrix in of_client])
+            reports.append(ClientReport(
+                client_id=client_id,
+                evaluation_federated=np.array([(accuracy, loss) for accuracy, loss, _ in of_client]),
+                evaluation_training=np.empty((0, 2)),
+                cm_federated=matrices,
+                cm_training=np.empty((0, *matrices.shape[1:])),
+                training_execution_time=0.0))
+        return reports

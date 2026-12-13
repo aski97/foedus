@@ -1,6 +1,5 @@
 import logging
 import os
-import sys
 import time
 from collections.abc import Callable
 
@@ -11,17 +10,16 @@ from tensorflow import keras
 
 from .aggregation import AggregationAlgorithm, FedAvg
 from .compatibility import describe_model, different_settings
-from .messages import ClientReport, ClientUpdate, FinalModel, GlobalModel, client_sort_key
+from .messages import ClientUpdate, FinalModel, GlobalModel, client_sort_key
 from .transport.base import ServerTransport
-from .results.metrics import MetricsCalculator
-from .results.plots import PlotGenerator
+from .results.recorded_run import RecordedRun
+from .results.store import describe_algorithm
 from .results.summary import ResultsLogger
-from .results.store import RunStore
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
 
 
-class FederatedServer:
+class FederatedServer(RecordedRun):
     """
     Server of the federated learning: global model, rounds, aggregation and results. It does not communicate:
     run() reaches the clients through a transport (foedus.transport), e.g. TCP or in the same process.
@@ -34,23 +32,13 @@ class FederatedServer:
         :param class_names: names shown in the confusion matrix (default: the class numbers)
         :param save_weights_path: where to save the final global model
         """
+        super().__init__(number_clients, number_rounds, class_names)
         self._build_model = model
-        self._class_names = class_names
-        self.number_clients = number_clients
-        self.number_rounds = number_rounds
         self._save_weights_path = save_weights_path
         self.aggregation_algorithm = FedAvg()
         self.weights = None
         self._seed = None
         self._clients_profiling_enabled = False
-        self._evaluation_plots_enabled = True
-        # results: <results_dir>/runs/<timestamp>_<configuration or algorithm>_<rounds>r_<clients>c[_tag]/
-        self._results_dir = None  # default resolved lazily (see results_dir)
-        self._run_tag = None
-        self._run_metadata = {}
-        self._run_config = None
-        self.last_run_path = None
-        self.logger = logging.getLogger(__name__)
 
     def run(self, transport: ServerTransport) -> str:
         """
@@ -99,7 +87,11 @@ class FederatedServer:
                   'wait_clients_s': round(t_connected - t_start, 2),
                   'federated_s': round(now - t_connected, 2),
                   'rounds_s': [round(b - a, 2) for a, b in zip(ends, ends[1:])]}
-        self.last_run_path = self._save_results(reports, settings, traffic, timing, transport.name, architecture)
+        self.last_run_path = self._record(reports, describe_algorithm(self.aggregation_algorithm), settings, timing,
+                                          architecture, transport=transport.name, traffic=traffic,
+                                          profiling=self._clients_profiling_enabled)
+        ResultsLogger(logger=self.logger).log_client_profiling(
+            {report.client_id: report for report in reports}, traffic, self._clients_profiling_enabled)
         return self.last_run_path
 
     def _initialize_federated_model(self) -> list:
@@ -143,69 +135,11 @@ class FederatedServer:
                                             'n_training_samples': update.n_training_samples}
         self.weights = list(self.aggregation_algorithm.aggregate_weights(by_client, self.weights))
 
-    def _save_results(self, reports: list[ClientReport], settings: dict, traffic: dict, timing: dict,
-                      transport_name: str, architecture: dict) -> str:
-        """Metrics, run folder (config.json, arrays), log summary and plots."""
-        evaluations = {report.client_id: report for report in reports}
-        algorithm_name = type(self.aggregation_algorithm).__name__
-        class_names = self._class_names or [str(i) for i in range(reports[0].cm_federated.shape[-1])]
-        processed = MetricsCalculator(algorithm_name, self.number_rounds, class_names).process(evaluations)
-        store = RunStore(results_dir=self.results_dir, algorithm=self.aggregation_algorithm,
-                         number_clients=self.number_clients, number_rounds=self.number_rounds,
-                         tag=self._run_tag, metadata=self._run_metadata, run_config=self._run_config,
-                         architecture=architecture)
-        path = store.save(processed, evaluations, settings, timing=timing, transport=transport_name, traffic=traffic)
-
-        reporter = ResultsLogger(logger=self.logger)
-        reporter.log_summary(processed)
-        reporter.log_client_profiling(evaluations, traffic, self._clients_profiling_enabled)
-        if self._evaluation_plots_enabled:
-            PlotGenerator(algorithm_name, class_names, self.number_rounds, output_dir=store.plots_dir).plot_all(
-                processed, evaluations, self._clients_profiling_enabled)
-        return path
-
     def enable_clients_profiling(self, value: bool) -> None:
         """
         It enables the profiling of the clients in order to receive KPIs from clients
         """
         self._clients_profiling_enabled = value
-
-    def enable_evaluations_plots(self, value: bool) -> None:
-        """
-        If enabled it saves graphs of the evaluation data and KPI as PNG files in the plots folder of the run
-        """
-        self._evaluation_plots_enabled = value
-
-    @property
-    def results_dir(self) -> str:
-        """
-        Base folder for the results. Default: 'evaluations' next to the program that is running (e.g.
-        experiments/emnist/results), or in the current folder in an interactive session.
-        """
-        if self._results_dir is None:
-            program = getattr(sys.modules['__main__'], '__file__', None)
-            base = os.path.dirname(os.path.abspath(program)) if program else os.getcwd()
-            self._results_dir = os.path.join(base, "results")
-        return self._results_dir
-
-    def set_results_dir(self, path: str) -> None:
-        """Set the base folder where runs are saved (a 'runs/' subfolder is created inside)."""
-        self._results_dir = os.path.abspath(path)
-
-    def set_run_tag(self, tag: str | None) -> None:
-        """Optional suffix of the run folder name (e.g. 'lr0.01', 'smoke')."""
-        self._run_tag = tag
-
-    def set_run_metadata(self, **metadata) -> None:
-        """Extra information stored in the run config.json (dataset, notes, seed, ...)."""
-        self._run_metadata.update(metadata)
-
-    def set_run_config(self, name: str, settings: dict) -> None:
-        """
-        Name and values of the configuration of this run, saved in config.json; the name is also the first part of the
-        run folder. Called by RunConfig.create_server.
-        """
-        self._run_config = {'name': name, **settings}
 
     def set_aggregation_algorithm(self, aggregation_algorithm: AggregationAlgorithm) -> None:
         """

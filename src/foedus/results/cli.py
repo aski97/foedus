@@ -21,7 +21,7 @@ from collections import defaultdict
 
 import numpy as np
 
-from .store import BENCHMARKS, MODEL, RUNS, list_results, load_result, promote_run, summarize
+from .store import BENCHMARKS, CENTRALIZED, MODEL, RUNS, list_results, load_result, promote_run, summarize
 
 
 def find_results_dir(path: str) -> str:
@@ -78,7 +78,9 @@ def print_table(title: str, results: list[dict]) -> None:
 
 def compare(run: dict, benchmarks: list[dict], use_all: bool) -> None:
     rounds, clients = shape_of(run)
-    pool = benchmarks if use_all else [b for b in benchmarks if shape_of(b) == (rounds, clients)]
+    # the centralized baseline is the reference of every run, also when it has a different length
+    pool = benchmarks if use_all else [b for b in benchmarks if shape_of(b) == (rounds, clients) or (
+        (b["config"].get("algorithm") or {}).get("name") == CENTRALIZED and shape_of(b)[1] == clients)]
     print(f"\nRun: {run['name']}  ({rounds} rounds, {clients} clients)")
     s = run["summary"]
     print(f"  final accuracy {s['final_accuracy']:.4f}  best {s['best_accuracy']:.4f} @ round {s['best_accuracy_round']}"

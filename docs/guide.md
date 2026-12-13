@@ -185,16 +185,23 @@ configuration.
 
 ## Centralized baseline
 
-To know how much the federation costs in accuracy, train the same model on all the data together, with the same
-configuration:
+To know how much the federation costs in accuracy, train the same model on the data of all the clients together, with
+the same [run configuration](#run-configurations):
 
 ```python
 from foedus.centralized import CentralizedLearning
 
-CentralizedLearning(config, data=all_data, epochs=40).run()
+data = {i: load_data(i) for i in range(BASE.number_clients)}
+CentralizedLearning(BASE, data).run()
 ```
 
-Here `epochs` is the length of the whole training. The results are printed and plotted.
+The model is trained for `number_rounds` × `local_epochs` epochs, as many as each client of the federation, and evaluated
+on every client after each block of `local_epochs`. The algorithm is ignored. The results are saved like those of any
+other run.
+
+The baseline often needs fewer epochs: the saved curve shows when it stops improving. To shorten it, change the
+configuration: `replace(BASE, number_rounds=8)`. For a benchmark, choose the length on validation data, not on the test
+data.
 
 ## Reproducible runs
 
@@ -221,7 +228,7 @@ The `foedus-results` command works on both:
 
 ```bash
 uv run foedus-results compare experiments/emnist                   # table of benchmarks and runs
-uv run foedus-results compare experiments/emnist --run latest      # last run against the benchmarks
+uv run foedus-results compare experiments/emnist --run latest      # against the benchmarks of the same size
 uv run foedus-results show <run> [--rounds 8 24] [--clients]       # metrics of one run
 uv run foedus-results plot experiments/emnist [--runs] [--save DIR]
 uv run foedus-results promote experiments/emnist latest [--name N] # run -> benchmark

@@ -18,6 +18,7 @@ First version under the name foedus.
   baseline.
 - `RunConfig` describes a whole run (training, clients, rounds, algorithm, seed). An experiment lists its configurations
   by name, and every run is saved with its configuration and its model.
+- The centralized baseline uses the configuration and the clients of the federation, and is saved like any other run.
 - The server logs the accuracy of the global model during the run.
 - The server and the clients check at the first round that they are training the same model, and clients with different
   training settings are reported.

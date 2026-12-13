@@ -1,22 +1,23 @@
-import numpy as np
+import argparse
+from dataclasses import replace
 
 from foedus.centralized import CentralizedLearning
-from config import BASE, CENTRALIZED_EPOCHS
-from data import SUBJECTS, load_subject
+from config import CENTRALIZED
+from data import load_subject
 from model import CLASSES
 
 
-def load_dataset() -> tuple:
-    """Union of the clients' splits: the centralized upper bound of the federated setting."""
-    parts = [load_subject(subject) for subject in SUBJECTS]
-    return tuple(np.concatenate([p[i] for p in parts], axis=0) for i in range(4))
-
-
 if __name__ == "__main__":
-    centralized_model = CentralizedLearning(BASE.training, load_dataset(), epochs=CENTRALIZED_EPOCHS,
-                                            class_names=CLASSES)
-    centralized_model.enable_op_determinism()
-    centralized_model.enable_profiling(False)
-    centralized_model.enable_evaluations_plots(True)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--rounds', type=int,
+                        help='Training length, in blocks of local_epochs epochs (default: from the configuration)')
+    parser.add_argument('--tag', help='Suffix for the run folder in results/runs/')
+    args = parser.parse_args()
 
-    centralized_model.run()
+    config = replace(CENTRALIZED, number_rounds=args.rounds or CENTRALIZED.number_rounds)
+    data = {i: load_subject(i) for i in range(1, config.number_clients + 1)}
+
+    baseline = CentralizedLearning(config, data, class_names=CLASSES)
+    baseline.set_run_tag(args.tag)
+    baseline.set_run_metadata(dataset='BNCI2014_001')
+    baseline.run()

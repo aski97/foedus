@@ -1,5 +1,5 @@
 """
-Storage layout for the results of federated simulations.
+Storage layout for the results of the runs.
 
     <results_dir>/
         benchmarks/                       # tracked by git: reference results to beat
@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 BENCHMARKS = "benchmarks"
 RUNS = "runs"
+CENTRALIZED = "Centralized"  # algorithm name of the centralized runs
 CONFIG = "config.json"
 MODEL = "model.json"
 
@@ -75,7 +76,8 @@ def _jsonable(value):
 _SKIP = object()
 
 
-def algorithm_params(algorithm) -> dict:
+def describe_algorithm(algorithm) -> dict:
+    """Name and parameters of an aggregation algorithm, as RunStore saves them."""
     params = {}
     for key, value in vars(algorithm).items():
         if key.startswith("_"):
@@ -83,7 +85,7 @@ def algorithm_params(algorithm) -> dict:
         conv = _jsonable(value)
         if conv is not _SKIP:
             params[key] = conv
-    return params
+    return {"name": type(algorithm).__name__, "params": params}
 
 
 def _git_info(path: str) -> dict:
@@ -112,23 +114,23 @@ def _versions() -> dict:
 class RunStore:
     """Creates the folder of a new run and writes its results."""
 
-    def __init__(self, results_dir: str, algorithm, number_clients: int, number_rounds: int,
+    def __init__(self, results_dir: str, algorithm: dict, number_clients: int, number_rounds: int,
                  tag: str | None = None, metadata: dict | None = None, run_config: dict | None = None,
                  architecture: dict | None = None):
         """
+        :param algorithm: {'name': ..., 'params': ...} (describe_algorithm)
         :param run_config: the RunConfig of the run as plain values ('name' included), if it was created from one
         :param architecture: description of the model (describe_model)
         """
         self.results_dir = os.path.abspath(results_dir)
         self.algorithm = algorithm
-        self.algorithm_name = algorithm.__class__.__name__
         self.number_clients = number_clients
         self.number_rounds = number_rounds
         self.metadata = dict(metadata or {})
         self.run_config = run_config
         self.architecture = architecture
         self.created_at = _dt.datetime.now()
-        name = run_config["name"] if run_config else self.algorithm_name
+        name = run_config["name"] if run_config else algorithm["name"]
         stamp = self.created_at.strftime("%Y-%m-%d_%H%M%S")
         self.path = os.path.join(self.results_dir, RUNS,
                                  f"{stamp}_{result_name(name, number_rounds, number_clients, tag)}")
@@ -168,7 +170,7 @@ class RunStore:
             "name": os.path.basename(self.path),
             "created_at": self.created_at.isoformat(timespec="seconds"),
             "run_config": _jsonable(self.run_config),
-            "algorithm": {"name": self.algorithm_name, "params": algorithm_params(self.algorithm)},
+            "algorithm": self.algorithm,
             "number_clients": self.number_clients,
             "number_rounds": self.number_rounds,
             "transport": transport,

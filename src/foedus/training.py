@@ -1,8 +1,10 @@
-"""Training configuration, and helpers shared by the training loops of the clients and of centralized learning."""
+"""Training configuration and training loop, shared by the clients and by centralized learning."""
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+import numpy as np
 import tensorflow as tf
+from sklearn.metrics import confusion_matrix
 from tensorflow import keras
 
 
@@ -62,3 +64,73 @@ def regularization_loss(model: keras.Model):
     they differentiate. The loops still report the data loss alone, comparable across models.
     """
     return tf.add_n(model.losses) if model.losses else 0.0
+
+
+def shuffle_together(rng: np.random.RandomState, x: np.ndarray, y: np.ndarray) -> tuple:
+    """The samples and their labels in a new random order."""
+    indices = np.arange(len(x))
+    rng.shuffle(indices)
+    return x[indices], y[indices]
+
+
+class ModelTrainer:
+    """Trains and evaluates one model. The steps are compiled once, so one trainer must be kept for the whole run."""
+
+    def __init__(self, model: keras.Model, config: TrainingConfig):
+        self._model = model
+        self._config = config
+        self._train_steps = {}  # compiled train step per set of trained variables
+        # compiled per instance (a tf.function on a method would be shared and retraced by every trainer)
+        self._test_step = tf.function(lambda x: model(x, training=False), reduce_retracing=True)
+
+    def _batches(self, *arrays):
+        size = self._config.batch_size
+        for start in range(0, len(arrays[0]), size):
+            yield tuple(array[start:start + size] for array in arrays)
+
+    def _get_train_step(self, variables: list):
+        """
+        Compiled optimization step that updates only `variables` and returns the predictions, so the caller
+        never runs the model again in eager mode. reduce_retracing: the last, smaller batch does not trigger a new
+        trace. One step is compiled and cached per set of variables.
+        """
+        key = tuple(id(v) for v in variables)
+        if key not in self._train_steps:
+            model, loss_fn = self._model, self._config.loss
+
+            @tf.function(reduce_retracing=True)
+            def train_step(x, y):
+                with tf.GradientTape() as tape:
+                    predictions = model(x, training=True)
+                    objective = loss_fn(y, predictions) + regularization_loss(model)
+                gradients = tape.gradient(objective, variables)
+                model.optimizer.apply_gradients(zip(gradients, variables))
+                return predictions
+
+            self._train_steps[key] = train_step
+        return self._train_steps[key]
+
+    def _metrics(self, y: np.ndarray, predictions) -> tuple[float, float]:
+        """(accuracy, loss): means over the samples, not over the batches."""
+        metric = self._config.create_metric()
+        metric.update_state(y, predictions)
+        return float(metric.result()), float(self._config.loss(y, predictions))
+
+    def train_epoch(self, x: np.ndarray, y: np.ndarray, variables: list | None = None) -> tuple[float, float]:
+        """
+        One pass over the data in the given order.
+        :param variables: the only ones updated by the optimizer (default: all the trainable ones)
+        :return: (accuracy, loss) of the predictions made while training
+        """
+        train_step = self._get_train_step(self._model.trainable_variables if variables is None else variables)
+        predictions = [train_step(x_batch, y_batch) for x_batch, y_batch in self._batches(x, y)]
+        return self._metrics(y, tf.concat(predictions, axis=0))
+
+    def evaluate(self, x: np.ndarray, y: np.ndarray) -> tuple[float, float, np.ndarray]:
+        """
+        :return: accuracy, loss and confusion matrix (normalized over the true classes, rounded to two decimals)
+        """
+        predictions = tf.concat([self._test_step(x_batch) for x_batch, in self._batches(x)], axis=0).numpy()
+        matrix = confusion_matrix(np.argmax(y, axis=1), np.argmax(predictions, axis=1), normalize="true",
+                                  labels=list(range(y.shape[1])))
+        return *self._metrics(y, predictions), np.round(matrix, 2)

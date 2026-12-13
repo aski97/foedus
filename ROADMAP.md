@@ -33,7 +33,6 @@ Ideas without a version are in the [backlog](#backlog).
 - [ ] Send the global model in single precision, to halve the data sent to the clients
 
 **Experiments**
-- [ ] Save the centralized baseline like any other run, to compare it directly with the federated results
 - [ ] Benchmarks of every algorithm, with parameters tuned on each dataset
 - [ ] BNCI2014_001: personalized models for the most difficult subjects
 - [ ] Noisy clients: measure the effect of each type of defect separately
