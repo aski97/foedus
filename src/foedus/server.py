@@ -87,9 +87,8 @@ class FederatedServer(RecordedRun):
                   'wait_clients_s': round(t_connected - t_start, 2),
                   'federated_s': round(now - t_connected, 2),
                   'rounds_s': [round(b - a, 2) for a, b in zip(ends, ends[1:])]}
-        self.last_run_path = self._record(reports, describe_algorithm(self.aggregation_algorithm), settings, timing,
-                                          architecture, transport=transport.name, traffic=traffic,
-                                          profiling=self._clients_profiling_enabled)
+        self._record(reports, describe_algorithm(self.aggregation_algorithm), settings, timing, architecture,
+                     transport=transport.name, traffic=traffic, profiling=self._clients_profiling_enabled)
         ResultsLogger(logger=self.logger).log_client_profiling(
             {report.client_id: report for report in reports}, traffic, self._clients_profiling_enabled)
         return self.last_run_path

@@ -201,9 +201,7 @@ protobuf==7.36.2
     #   tensorboard
     #   tensorflow
 psutil==7.2.2
-    # via
-    #   foedus
-    #   memory-profiler
+    # via memory-profiler
 pybv==0.8.1
     # via moabb
 pycountry==26.2.16

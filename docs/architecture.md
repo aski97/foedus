@@ -64,11 +64,11 @@ and the transport, so the same configuration works in a simulation and over a ne
 
 ## Centralized baseline
 
-`CentralizedLearning` (`centralized.py`) takes the same `RunConfig` and the data of the same clients. It shares with the
-federation everything that could make the comparison unfair:
+`CentralizedLearning` (`centralized.py`) takes the same `RunConfig` and the data of the same clients. To keep the
+comparison fair, it uses the same code as the federation for:
 
-- `ModelTrainer` (`training.py`), the training loop and the evaluation, also used by `FederatedClient`;
-- `RecordedRun` (`results/recorded_run.py`), which saves the results, also used by `FederatedServer`.
+- training and evaluating the model: `ModelTrainer` (`training.py`), also used by `FederatedClient`;
+- computing and saving the results: `RecordedRun` (`results/recorded_run.py`), the base class of `FederatedServer` too.
 
 ## Reproducibility
 

@@ -111,6 +111,22 @@ class TestAggregationAlgorithms(unittest.TestCase):
                                                                   [np.zeros(2)])
         np.testing.assert_allclose(new[0], [3.0, 1.0])  # mean of the 3 central values of each coordinate
 
+    def test_fedtrimmedmean_warns_once_when_it_discards_nothing(self):
+        def aggregate(algorithm, n_clients):
+            updates = [np.array([float(i)]) for i in range(n_clients)]
+            return algorithm.aggregate_weights(clients(updates, np.zeros(1), [1] * n_clients), [np.zeros(1)])
+
+        algorithm = FedTrimmedMean(trim_fraction=0.2)
+        with self.assertLogs('foedus.aggregation', 'WARNING') as logs:
+            aggregate(algorithm, 4)
+            aggregate(algorithm, 4)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn('At least 5 clients', logs.output[0])
+
+        with self.assertNoLogs('foedus.aggregation', 'WARNING'):
+            aggregate(FedTrimmedMean(trim_fraction=0.2), 5)
+            aggregate(FedTrimmedMean(trim_fraction=0), 4)  # a plain mean on purpose
+
     def test_fedrep_averages_base_sent_by_clients(self):
         global_model = [np.zeros(2), np.zeros(2), np.full(2, 7.0)]  # base: 2 arrays, head: 1 array
         algo = FedRep(n_head_arrays=1)

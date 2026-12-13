@@ -197,7 +197,7 @@ CentralizedLearning(BASE, data).run()
 
 The model is trained for `number_rounds` × `local_epochs` epochs, as many as each client of the federation, and evaluated
 on every client after each block of `local_epochs`. The algorithm is ignored. The results are saved like those of any
-other run.
+other run, and the options of the [server](#server) about the results (folder, tag, metadata, plots) work here too.
 
 The baseline often needs fewer epochs: the saved curve shows when it stops improving. To shorten it, change the
 configuration: `replace(BASE, number_rounds=8)`. For a benchmark, choose the length on validation data, not on the test

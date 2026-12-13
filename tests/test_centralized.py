@@ -5,12 +5,10 @@ import unittest
 from dataclasses import replace
 
 import numpy as np
-from tensorflow import keras
 
 from foedus import RunConfig
 from foedus.centralized import CentralizedLearning
 from foedus.results.store import load_result
-from foedus.training import ModelTrainer, shuffle_together
 from foedus.transport import InProcessTransport
 from tests.clients import tiny_config, tiny_data
 
@@ -45,25 +43,19 @@ class TestCentralizedLearning(unittest.TestCase):
         np.testing.assert_array_equal(centralized['clients_loss'][:, 0], federated['clients_loss'][:, 0])
         np.testing.assert_allclose(centralized['loss'], centralized['clients_loss'].mean(axis=0))
 
-    def test_training_is_one_uninterrupted_training_on_all_the_data(self):
-        data = unequal_data()
-        result = self.run_and_load(CentralizedLearning(CONFIG, data))
+    def test_only_the_number_of_epochs_matters_not_how_they_are_divided_in_rounds(self):
+        final = [self.run_and_load(CentralizedLearning(replace(CONFIG, number_rounds=rounds, local_epochs=epochs),
+                                                       unequal_data()))['clients_loss'][:, -1]
+                 for rounds, epochs in ((2, 3), (6, 1))]
+        np.testing.assert_array_equal(*final)
 
-        keras.utils.set_random_seed(CONFIG.seed)
-        rng = np.random.RandomState(CONFIG.seed)
-        trainer = ModelTrainer(CONFIG.training.create_compiled_model(), CONFIG.training)
-        x, y = (np.concatenate([data[0][i], data[1][i]]) for i in (0, 2))
-        for _ in range(CONFIG.number_rounds * CONFIG.local_epochs):
-            x, y = shuffle_together(rng, x, y)
-            trainer.train_epoch(x, y)
-        self.assertEqual([trainer.evaluate(data[i][1], data[i][3])[1] for i in data],
-                         result['clients_loss'][:, -1].tolist())
-
-    def test_length_can_differ_from_the_federation(self):
-        shorter = replace(CONFIG, number_rounds=1)
-        full = self.run_and_load(CentralizedLearning(CONFIG, unequal_data()))
-        short = self.run_and_load(CentralizedLearning(shorter, unequal_data()))
-        np.testing.assert_array_equal(short['loss'], full['loss'][:2])  # the first part of the same training
+    def test_model_does_not_depend_on_how_the_training_data_is_divided_among_the_clients(self):
+        (x_a, test_a, y_a, labels_a), (x_b, test_b, y_b, labels_b) = tiny_data(0), tiny_data(1)
+        x, y = np.concatenate([x_a, x_b]), np.concatenate([y_a, y_b])
+        final = [self.run_and_load(CentralizedLearning(CONFIG, {
+            0: (x[:n], test_a, y[:n], labels_a), 1: (x[n:], test_b, y[n:], labels_b)}))['clients_loss'][:, -1]
+                 for n in (len(x_a), 10)]
+        np.testing.assert_array_equal(*final)
 
     def test_run_is_saved_as_centralized(self):
         run = CentralizedLearning(CONFIG, unequal_data())

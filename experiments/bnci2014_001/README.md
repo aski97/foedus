@@ -16,7 +16,7 @@ experiment.
 
 Over TCP, start `uv run python server.py` and then `./start_clients.sh`, with the same `--config`: it runs the 9 clients
 in background with their logs in `client_logs/`. `centralized.py` trains the same model on the data of all the subjects
-together, for as many epochs; `--rounds` changes its length.
+together, for as many epochs as each of them; `--rounds` changes the length.
 
 ## Data and model
 

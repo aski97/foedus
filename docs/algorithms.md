@@ -39,7 +39,7 @@ Most algorithms operate on a set of client models (or "weights") provided after 
 ### 2. FedSGD (Federated SGD)
 
 * **Class:** `FedSGD`
-* **Description:** An alternative to FedAvg where each client computes $g_i^t = \nabla F_i(x_t)$, the average gradient of its loss over **all** its local data at the received global model, **without local training** (McMahan et al. 2017, sec. 2). The server averages these gradients and applies a single SGD step. The client behaviour is requested automatically by the server (`client_instructions()` → `LocalUpdate.GRADIENT`); the client `epochs` are ignored. Non-trainable arrays (e.g. BatchNormalization statistics) have no gradient and are averaged from the client models.
+* **Description:** An alternative to FedAvg where each client computes $g_i^t = \nabla F_i(x_t)$, the average gradient of its loss over **all** its local data at the received global model, **without local training** (McMahan et al. 2017, sec. 2). The server averages these gradients and applies a single SGD step. The client behaviour is requested automatically by the server (`client_instructions()` → `LocalUpdate.GRADIENT`); the client `local_epochs` are ignored. Non-trainable arrays (e.g. BatchNormalization statistics) have no gradient and are averaged from the client models.
 * **Formula:**
     1.  Compute average gradient: $g_t = \sum_{i \in S} \frac{n_i}{N} g_i^t$
     2.  Update global model: $x_{t+1} = x_t - \eta g_t$
@@ -127,7 +127,7 @@ These algorithms are designed to be resilient to outlier clients, such as those 
 ### 9. FedTrimmedMean
 
 * **Class:** `FedTrimmedMean`
-* **Description:** Coordinate-wise **trimmed mean** of the client models (Yin et al. 2018, the same paper as the median). For every parameter, the largest and smallest `trim_fraction` of the client values are discarded and the remaining ones are averaged. It tolerates up to `trim_fraction` of corrupted clients and, with good clients, is less noisy than the median. Unweighted.
+* **Description:** Coordinate-wise **trimmed mean** of the client models (Yin et al. 2018, the same paper as the median). For every parameter, the largest and smallest `trim_fraction` of the client values are discarded and the remaining ones are averaged. It tolerates up to `trim_fraction` of corrupted clients and, with good clients, is less noisy than the median. Unweighted. With fewer than $1/\beta$ clients ($\beta$ is `trim_fraction`: 5 clients for the default 0.2) nothing is discarded, and the server logs a warning.
 * **Formula:** with $k = \lfloor \beta |S| \rfloor$ and $x_{(1)}^t[j] \le \dots \le x_{(|S|)}^t[j]$ the sorted client values,
     $$
     x_{t+1}[j] = \frac{1}{|S| - 2k} \sum_{i=k+1}^{|S|-k} x_{(i)}^t[j]
@@ -152,7 +152,7 @@ These algorithms aim to create models that are personalized for each client's lo
     4.  Send **only the base** to the server.
 * **Server:** $x_{\text{base}}^{t+1} = \sum_{i \in S} \frac{n_i}{N} x_{i, \text{base}}^t$
 * **Evaluation:** the federated evaluation of each client uses the new base with its personal head.
-* **Note:** `n_head_arrays` counts **weight arrays** from the end of `model.get_weights()` (Dense = 2: kernel and bias; BatchNormalization = 4), not Keras layers. The client `epochs` are replaced by `head_epochs + base_epochs`.
+* **Note:** `n_head_arrays` counts **weight arrays** from the end of `model.get_weights()` (Dense = 2: kernel and bias; BatchNormalization = 4), not Keras layers. The client `local_epochs` are replaced by `head_epochs + base_epochs`.
 * **Source:** Collins, L., Hassani, H., Mokhtari, A., & Shakkottai, S. (2021). "Exploiting Shared Representations for Personalized Federated Learning." *ICML*.
 
 ---

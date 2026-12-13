@@ -2,7 +2,8 @@
 foedus-results: inspect, compare and plot the results of an experiment.
 
     foedus-results compare <experiment>                      # benchmarks + runs table
-    foedus-results compare <experiment> --run latest         # last run vs benchmarks with same rounds/clients
+    foedus-results compare <experiment> --run latest         # last run vs comparable benchmarks: same rounds and
+                                                             # clients, or centralized with the same clients
     foedus-results compare <experiment> --run <run> --all    # vs every benchmark
     foedus-results promote <experiment> latest [--name FedAvg_64r_10c_lr0.002]
     foedus-results plot <experiment> [--runs] [--save DIR]   # mean accuracy/loss curves, grouped by rounds
@@ -78,9 +79,13 @@ def print_table(title: str, results: list[dict]) -> None:
 
 def compare(run: dict, benchmarks: list[dict], use_all: bool) -> None:
     rounds, clients = shape_of(run)
-    # the centralized baseline is the reference of every run, also when it has a different length
-    pool = benchmarks if use_all else [b for b in benchmarks if shape_of(b) == (rounds, clients) or (
-        (b["config"].get("algorithm") or {}).get("name") == CENTRALIZED and shape_of(b)[1] == clients)]
+
+    def is_comparable(benchmark: dict) -> bool:
+        # the centralized baseline is a reference for the runs of any length
+        is_baseline = (benchmark["config"].get("algorithm") or {}).get("name") == CENTRALIZED
+        return shape_of(benchmark) == (rounds, clients) or (is_baseline and shape_of(benchmark)[1] == clients)
+
+    pool = [b for b in benchmarks if use_all or is_comparable(b)]
     print(f"\nRun: {run['name']}  ({rounds} rounds, {clients} clients)")
     s = run["summary"]
     print(f"  final accuracy {s['final_accuracy']:.4f}  best {s['best_accuracy']:.4f} @ round {s['best_accuracy_round']}"
@@ -128,6 +133,7 @@ def plot(results_dir: str, include_runs: bool = False, save_dir: str | None = No
 def show(result_dir: str, rounds: list[int] | None, per_client: bool) -> None:
     result = load_result(result_dir)
     print(result["name"], result["summary"])
+    ids = list(result["config"].get("clients") or {})  # saved in the same order as the rows of the arrays
     for rnd in rounds or [len(result["accuracy"]) - 1]:
         print(f"Round: {rnd}, accuracy = {result['accuracy'][rnd]:.4f}, loss = {result['loss'][rnd]:.4f}")
         if not per_client:
@@ -137,7 +143,9 @@ def show(result_dir: str, rounds: list[int] | None, per_client: bool) -> None:
             print(f"  (no per-client data in {result['name']})")
             continue
         for i in range(len(acc)):
-            print(f"  client {i}, accuracy {acc[i][rnd]:.4f}, loss = {loss[i][rnd]:.4f}")
+            # results saved by older versions do not have the ids
+            label = f"client {ids[i]}" if len(ids) == len(acc) else f"client in position {i + 1} (id not saved)"
+            print(f"  {label}, accuracy {acc[i][rnd]:.4f}, loss = {loss[i][rnd]:.4f}")
 
 
 def combine(first: str, second: str, output: str) -> None:
@@ -176,7 +184,7 @@ def main(argv: list[str] | None = None) -> None:
     p = commands.add_parser("compare", help="Table of benchmarks and runs, or one run vs the benchmarks")
     p.add_argument("experiment", help="Experiment folder (e.g. experiments/emnist) or its results/ folder")
     p.add_argument("--run", help="Run to compare: folder, folder name in runs/, or 'latest'")
-    p.add_argument("--all", action="store_true", help="Compare with all benchmarks, not only same rounds/clients")
+    p.add_argument("--all", action="store_true", help="Compare with all the benchmarks, not only the comparable ones")
 
     p = commands.add_parser("promote", help="Copy a run into benchmarks/")
     p.add_argument("experiment")

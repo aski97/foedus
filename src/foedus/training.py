@@ -80,6 +80,7 @@ class ModelTrainer:
         self._model = model
         self._config = config
         self._train_steps = {}  # compiled train step per set of trained variables
+        self._gradient_step = None
         # compiled per instance (a tf.function on a method would be shared and retraced by every trainer)
         self._test_step = tf.function(lambda x: model(x, training=False), reduce_retracing=True)
 
@@ -125,6 +126,37 @@ class ModelTrainer:
         train_step = self._get_train_step(self._model.trainable_variables if variables is None else variables)
         predictions = [train_step(x_batch, y_batch) for x_batch, y_batch in self._batches(x, y)]
         return self._metrics(y, tf.concat(predictions, axis=0))
+
+    def full_gradient(self, x: np.ndarray, y: np.ndarray) -> list:
+        """
+        Average gradient of the loss over ALL the data at the current model, without updating it.
+        Returns one entry per array of model.get_weights(): the gradient, or None for non-trainable arrays.
+        Per-batch mean gradients are weighted by the batch size, so the result is the mean over all samples
+        (identical to the full-batch gradient, except for layers that depend on the batch, such as
+        BatchNormalization, whose statistics are computed per mini-batch: batches keep memory bounded).
+        """
+        variables = self._model.trainable_variables
+        if self._gradient_step is None:
+            model, loss_fn = self._model, self._config.loss
+
+            @tf.function(reduce_retracing=True)
+            def gradient_step(x, y):
+                with tf.GradientTape() as tape:
+                    loss_value = loss_fn(y, model(x, training=True)) + regularization_loss(model)
+                gradients = tape.gradient(loss_value, variables)
+                # dense gradients: IndexedSlices (e.g. Embedding) become tensors, None (variable unused by the
+                # loss) becomes zeros
+                return [tf.zeros_like(v) if g is None else tf.convert_to_tensor(g)
+                        for g, v in zip(gradients, variables)]
+
+            self._gradient_step = gradient_step
+
+        total = [np.zeros(v.shape, dtype=np.float64) for v in variables]
+        for x_batch, y_batch in self._batches(x, y):
+            for acc, grad in zip(total, self._gradient_step(x_batch, y_batch)):
+                acc += grad.numpy() * len(x_batch)
+        by_variable = {id(v): (acc / len(x)).astype(np.float32) for v, acc in zip(variables, total)}
+        return [by_variable.get(id(v)) for v in self._model.weights]
 
     def evaluate(self, x: np.ndarray, y: np.ndarray) -> tuple[float, float, np.ndarray]:
         """

@@ -26,7 +26,7 @@ the default settings. With a configuration other than `FedAvg`, give the same `-
 clients.
 
 `./start_clients.sh 10` opens every client in its own xterm window. `centralized.py` trains the same model on the
-data of all the clients together, for as many epochs; `--rounds` changes its length.
+data of all the clients together, for as many epochs as each of them; `--rounds` changes the length.
 
 ## Data
 

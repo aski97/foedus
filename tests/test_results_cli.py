@@ -1,8 +1,13 @@
 import contextlib
 import io
+import json
+import os
+import tempfile
 import unittest
 
-from foedus.results.cli import compare
+import numpy as np
+
+from foedus.results.cli import compare, show
 
 
 def result(name, rounds, clients=2, accuracy=0.5, algorithm='FedAvg'):
@@ -22,6 +27,31 @@ class TestCompare(unittest.TestCase):
             compare(result('run', 8), benchmarks, use_all=False)
         compared = [line.split()[1] for line in output.getvalue().splitlines() if line.startswith('  vs ')]
         self.assertEqual(sorted(compared), ['baseline', 'same_length'])
+
+
+class TestShow(unittest.TestCase):
+
+    def show_clients(self, config):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, 'clients'))
+            for metric in ('accuracy', 'loss'):
+                np.save(os.path.join(folder, f'{metric}.npy'), [0.0, 0.5])
+                np.save(os.path.join(folder, 'clients', f'{metric}.npy'), [[0.0, 0.25], [0.0, 0.75]])
+            with open(os.path.join(folder, 'config.json'), 'w') as f:
+                json.dump(config, f)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                show(folder, rounds=None, per_client=True)
+        return output.getvalue().splitlines()[-2:]
+
+    def test_clients_are_shown_with_their_ids(self):
+        first, second = self.show_clients({'clients': {'3': {}, '7': {}}})
+        self.assertIn('client 3, accuracy 0.2500', first)
+        self.assertIn('client 7, accuracy 0.7500', second)
+
+    def test_position_is_not_shown_as_an_id_when_the_ids_are_not_saved(self):
+        first, _ = self.show_clients({})
+        self.assertIn('position 1 (id not saved), accuracy 0.2500', first)
 
 
 if __name__ == '__main__':

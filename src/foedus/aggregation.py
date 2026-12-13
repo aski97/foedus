@@ -1,8 +1,12 @@
+import logging
+import math
 from abc import ABC, abstractmethod
 
 import numpy as np
 
 from .messages import LocalUpdate
+
+logger = logging.getLogger(__name__)
 
 
 class AggregationAlgorithm(ABC):
@@ -322,9 +326,15 @@ class FedTrimmedMean(AggregationAlgorithm):
         if not 0 <= trim_fraction < 0.5:
             raise ValueError("trim_fraction must be in [0, 0.5)")
         self.trim_fraction = trim_fraction
+        self._warned = False
 
     def aggregate_weights(self, clients_weights: dict, federated_model) -> list:
         n_trim = int(self.trim_fraction * len(clients_weights))
+        if n_trim == 0 and self.trim_fraction > 0 and not self._warned:
+            logger.warning("FedTrimmedMean discards no value with %d clients and trim_fraction=%s: it is a plain mean, "
+                           "not robust to corrupted clients. At least %d clients are needed.",
+                           len(clients_weights), self.trim_fraction, math.ceil(1 / self.trim_fraction))
+            self._warned = True  # once per run, not at every round
         return [np.sort(values, axis=0)[n_trim:len(values) - n_trim].mean(axis=0)
                 for values in self.stack_clients_weights(clients_weights)]
 

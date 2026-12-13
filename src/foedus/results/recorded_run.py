@@ -34,7 +34,7 @@ class RecordedRun:
     @property
     def results_dir(self) -> str:
         """
-        Base folder for the results. Default: 'evaluations' next to the program that is running (e.g.
+        Base folder for the results. Default: 'results' next to the program that is running (e.g.
         experiments/emnist/results), or in the current folder in an interactive session.
         """
         if self._results_dir is None:
@@ -65,7 +65,7 @@ class RecordedRun:
     def _record(self, reports: list, algorithm: dict, settings: dict, timing: dict, architecture: dict,
                 transport: str | None = None, traffic: dict | None = None, profiling: bool = False) -> str:
         """
-        Save metrics and plots in the folder of the run, and log the summary.
+        Save metrics and plots in the folder of the run (last_run_path), and log the summary.
         :param reports: the ClientReport of every client
         :param algorithm: name and parameters, see RunStore
         :return: folder of the run
@@ -76,9 +76,10 @@ class RecordedRun:
         store = RunStore(results_dir=self.results_dir, algorithm=algorithm, number_clients=self.number_clients,
                          number_rounds=self.number_rounds, tag=self._run_tag, metadata=self._run_metadata,
                          run_config=self._run_config, architecture=architecture)
-        path = store.save(processed, evaluations, settings, timing=timing, transport=transport, traffic=traffic)
+        self.last_run_path = store.save(processed, evaluations, settings, timing=timing, transport=transport,
+                                        traffic=traffic)
         ResultsLogger(logger=self.logger).log_summary(processed)
         if self._evaluation_plots_enabled:
             PlotGenerator(algorithm['name'], class_names, self.number_rounds, output_dir=store.plots_dir).plot_all(
                 processed, evaluations, profiling)
-        return path
+        return self.last_run_path

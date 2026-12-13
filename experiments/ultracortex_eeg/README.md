@@ -27,7 +27,7 @@ uv run python server.py --inprocess
 ```
 
 All the settings are in [config.py](config.py). `centralized.py` trains the same model on the data of all the subjects
-together, for as many epochs; `--rounds` changes its length.
+together, for as many epochs as each of them; `--rounds` changes the length.
 
 Over TCP, start `uv run python server.py` and then `./start_clients.sh`, which opens every client in its own xterm
 window.

@@ -8,7 +8,7 @@ class ResultsLogger:
         self.logger = logger
 
     def log_summary(self, processed_data: dict):
-        """Logs the performance of the final model summary."""
+        """Logs the performance of the final model."""
         try:
             self.logger.info("Average accuracy of the final model: %s", processed_data['accuracy_avg'][-1])
             self.logger.info("Average loss of the final model: %s", processed_data['loss_avg'][-1])

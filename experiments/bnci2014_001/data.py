@@ -10,7 +10,6 @@ from tensorflow import keras
 from model import CLASSES
 
 DATASET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dataset")
-SUBJECTS = range(1, 10)
 
 
 def load_subject(subject: int) -> tuple:

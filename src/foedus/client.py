@@ -8,7 +8,7 @@ import tensorflow as tf
 from tensorflow import keras
 from .compatibility import check_same_model, describe_model
 from .messages import ClientReport, ClientUpdate, FinalModel, GlobalModel, LocalUpdate
-from .training import ModelTrainer, TrainingConfig, check_dataset, regularization_loss, shuffle_together
+from .training import ModelTrainer, TrainingConfig, check_dataset, shuffle_together
 import time
 
 # Configure module-level logging with a sensible default. The application can reconfigure if needed.
@@ -71,7 +71,6 @@ class FederatedClient:
 
         self._model = None
         self._trainer = None
-        self._gradient_step = None
         self._initial_optimizer_state = []  # (variable, value) of every optimizer variable right after build
 
         # local update requested by the server's aggregation algorithm (sent with the first global model)
@@ -136,40 +135,6 @@ class FederatedClient:
         for variable, value in self._initial_optimizer_state:
             variable.assign(value)
 
-    def _full_gradient(self) -> list:
-        """
-        Average gradient of the loss over ALL local training data at the current model, without updating it.
-        Returns one entry per array of model.get_weights(): the gradient, or None for non-trainable arrays.
-        Per-batch mean gradients are weighted by the batch size, so the result is the mean over all samples
-        (identical to the full-batch gradient, except for layers that depend on the batch, such as
-        BatchNormalization, whose statistics are computed per mini-batch: batches keep memory bounded).
-        """
-        variables = self._model.trainable_variables
-        if self._gradient_step is None:
-            model, loss_fn = self._model, self._config.loss
-
-            @tf.function(reduce_retracing=True)
-            def gradient_step(x, y):
-                with tf.GradientTape() as tape:
-                    loss_value = loss_fn(y, model(x, training=True)) + regularization_loss(model)
-                gradients = tape.gradient(loss_value, variables)
-                # dense gradients: IndexedSlices (e.g. Embedding) become tensors, None (variable unused by the
-                # loss) becomes zeros
-                return [tf.zeros_like(v) if g is None else tf.convert_to_tensor(g)
-                        for g, v in zip(gradients, variables)]
-
-            self._gradient_step = gradient_step
-
-        n_samples = len(self.x_train)
-        total = [np.zeros(v.shape, dtype=np.float64) for v in variables]
-        for step in range(0, n_samples, self._config.batch_size):
-            x_batch = self.x_train[step:step + self._config.batch_size]
-            y_batch = self.y_train[step:step + self._config.batch_size]
-            for acc, grad in zip(total, self._gradient_step(x_batch, y_batch)):
-                acc += grad.numpy() * len(x_batch)
-        by_variable = {id(v): (acc / n_samples).astype(np.float32) for v, acc in zip(variables, total)}
-        return [by_variable.get(id(v)) for v in self._model.weights]
-
     @staticmethod
     @contextmanager
     def _preserve_values(variables: list):
@@ -213,7 +178,7 @@ class FederatedClient:
         self.gradients = None
         if self._local_update == LocalUpdate.GRADIENT:
             self.logger.info("Computing the gradient on all %d local samples (no local training)", len(self.x_train))
-            self.gradients = self._full_gradient()
+            self.gradients = self._trainer.full_gradient(self.x_train, self.y_train)
             self.weights = self._model.get_weights()
         elif self._local_update == LocalUpdate.FEDREP:
             self._fedrep_update()

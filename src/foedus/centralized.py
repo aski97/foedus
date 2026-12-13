@@ -65,9 +65,8 @@ class CentralizedLearning(RecordedRun):
         settings = {client_id: {'n_train_samples': len(data[0]), 'n_test_samples': len(data[1])}
                     for client_id, data in self._data.items()}
         timing = {'total_s': round(time.time() - start, 2), 'rounds_s': rounds_s}
-        self.last_run_path = self._record(self._reports(evaluations), {'name': CENTRALIZED, 'params': {}}, settings,
-                                          timing, describe_model(model))
-        return self.last_run_path
+        return self._record(self._reports(evaluations), {'name': CENTRALIZED, 'params': {}}, settings, timing,
+                            describe_model(model))
 
     def _evaluate(self, trainer: ModelTrainer) -> list[tuple]:
         """(accuracy, loss, confusion matrix) of the current model on the test set of every client."""
@@ -76,11 +75,11 @@ class CentralizedLearning(RecordedRun):
     def _reports(self, evaluations: list) -> list[ClientReport]:
         """The evaluations of every round in the form used by the clients of a federation, which here do not train."""
         reports = []
-        for client_id, of_client in zip(self._data, zip(*evaluations)):
-            matrices = np.array([matrix for _, _, matrix in of_client])
+        for client_id, client_evaluations in zip(self._data, zip(*evaluations)):
+            matrices = np.array([matrix for _, _, matrix in client_evaluations])
             reports.append(ClientReport(
                 client_id=client_id,
-                evaluation_federated=np.array([(accuracy, loss) for accuracy, loss, _ in of_client]),
+                evaluation_federated=np.array([(accuracy, loss) for accuracy, loss, _ in client_evaluations]),
                 evaluation_training=np.empty((0, 2)),
                 cm_federated=matrices,
                 cm_training=np.empty((0, *matrices.shape[1:])),
