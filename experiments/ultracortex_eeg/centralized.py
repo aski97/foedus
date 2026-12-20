@@ -11,10 +11,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument('--rounds', type=int,
                         help='Training length, in blocks of local_epochs epochs (default: from the configuration)')
+    parser.add_argument('--validation-fold', type=int,
+                        help='Evaluate on this part (0, 1, ...) of the training data instead of the test data')
     parser.add_argument('--tag', help='Suffix for the run folder in results/runs/')
     args = parser.parse_args()
 
     config = replace(CENTRALIZED, number_rounds=args.rounds or CENTRALIZED.number_rounds)
+    if args.validation_fold is not None:
+        config = replace(config, validation_fold=args.validation_fold)
     data = {i: load_subject(i) for i in range(config.number_clients)}
 
     baseline = CentralizedLearning(config, data, class_names=CLASSES)

@@ -11,6 +11,8 @@ if __name__ == "__main__":
     parser.add_argument('--config', default='FedAvg', choices=CONFIGS, help='Configuration of the run (config.py)')
     parser.add_argument('--clients', type=int, help='Number of clients (default: the one in the configuration)')
     parser.add_argument('--rounds', type=int, help='Number of rounds (default: the one in the configuration)')
+    parser.add_argument('--validation-fold', type=int,
+                        help='Evaluate on this part (0, 1, ...) of the training data instead of the test data')
     parser.add_argument('--tag', help='Suffix for the run folder in results/runs/')
     parser.add_argument('--inprocess', action='store_true',
                         help='Run the clients in this process instead of waiting for them on TCP')
@@ -21,6 +23,8 @@ if __name__ == "__main__":
     config = CONFIGS[args.config]
     config = replace(config, number_clients=args.clients or config.number_clients,
                      number_rounds=args.rounds or config.number_rounds)
+    if args.validation_fold is not None:
+        config = replace(config, validation_fold=args.validation_fold)
 
     # Server creation and execution
     server = config.create_server(args.config, class_names=CLASSES)

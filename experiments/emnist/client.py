@@ -24,6 +24,7 @@ if __name__ == "__main__":
     parser.add_argument('--clients', type=int,
                         help='Number of clients of the server (used only to split MNIST, without Federated EMNIST)')
     parser.add_argument('--local-epochs', type=int, help='Epochs per round (default: from the configuration)')
+    parser.add_argument('--validation-fold', type=int, help='The same as the server')
     args = parser.parse_args()
 
     server_address = ('localhost', 12345)
@@ -31,4 +32,6 @@ if __name__ == "__main__":
     config = CONFIGS[args.config]
     config = replace(config, number_clients=args.clients or config.number_clients,
                      local_epochs=args.local_epochs or config.local_epochs)
+    if args.validation_fold is not None:
+        config = replace(config, validation_fold=args.validation_fold)
     TcpClientTransport(server_address).run(make_client(args.id, config))

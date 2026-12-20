@@ -13,7 +13,7 @@ from .compatibility import describe_model, different_settings
 from .messages import ClientUpdate, FinalModel, GlobalModel, client_sort_key
 from .transport.base import ServerTransport
 from .results.recorded_run import RecordedRun
-from .results.store import describe_algorithm
+from .results.store import TEST_DATA, describe_algorithm
 from .results.summary import ResultsLogger
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
@@ -108,11 +108,14 @@ class FederatedServer(RecordedRun):
         Clients may train with settings different from each other, or from the server's RunConfig, on purpose but also
         by mistake: make it visible.
         """
-        differences = different_settings({client_id: client.get('training', {})
-                                          for client_id, client in settings.items()},
-                                         (self._run_config or {}).get('training'))
+        def compared(source: dict) -> dict:
+            return {**source.get('training', {}), 'evaluated_on': source.get('evaluated_on', TEST_DATA)}
+
+        run_config = self._run_config or {}
+        differences = different_settings({client_id: compared(client) for client_id, client in settings.items()},
+                                         compared(run_config) if 'training' in run_config else None)
         if differences:
-            self.logger.warning("The training settings are not the same:\n  %s", "\n  ".join(differences))
+            self.logger.warning("The settings are not the same:\n  %s", "\n  ".join(differences))
 
     def _log_round(self, round_index: int, updates: list[ClientUpdate]) -> None:
         """

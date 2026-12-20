@@ -12,6 +12,7 @@ from tensorflow import keras
 
 from foedus import FederatedClient, FinalModel, GlobalModel, TrainingConfig
 from foedus.aggregation import FedAvg, FedRep, FedSGD
+from foedus.client import client_seed
 from tests.clients import (prepared_client, tiny_client, tiny_config, tiny_data, tiny_model,
                            tiny_model_without_batchnorm)
 
@@ -157,6 +158,28 @@ class TestClientLocalUpdate(unittest.TestCase):
         c._train_model()
         steps_per_epoch = -(-len(c.x_train) // c._config.batch_size)
         self.assertEqual(int(c._model.optimizer.iterations.numpy()), 1 * steps_per_epoch)  # base steps only
+
+
+class TestSeed(unittest.TestCase):
+
+    def order_of_the_samples(self, client_id):
+        """Order in which a client with the seed of the run sees its samples in the first epoch."""
+        x = np.arange(30 * 4, dtype='float32').reshape(30, 4)
+        _, x_test, y_train, y_test = tiny_data()
+        client = tiny_client(client_id, data=(x, x_test, y_train, y_test))
+        client.set_seed(1)
+        client.prepare()
+        client._run_epochs(client._model.trainable_variables, 1, 'model')
+        return client.x_train[:, 0].tolist()
+
+    def test_seed_of_a_client_is_the_same_in_every_process(self):
+        # over TCP every client is another process: a fixed value also detects a seed that changes at every start
+        self.assertEqual(client_seed(1, 'a'), 121187926)
+
+    def test_clients_with_the_same_seed_shuffle_their_data_in_different_orders(self):
+        self.assertNotEqual(self.order_of_the_samples(0), self.order_of_the_samples(1))
+        self.assertNotEqual(self.order_of_the_samples('a'), self.order_of_the_samples('b'))
+        self.assertEqual(self.order_of_the_samples(1), self.order_of_the_samples(1))
 
 
 if __name__ == '__main__':

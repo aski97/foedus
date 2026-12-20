@@ -43,6 +43,16 @@ class TestCentralizedLearning(unittest.TestCase):
         np.testing.assert_array_equal(centralized['clients_loss'][:, 0], federated['clients_loss'][:, 0])
         np.testing.assert_allclose(centralized['loss'], centralized['clients_loss'].mean(axis=0))
 
+    def test_validation_fold_is_the_one_of_the_federation(self):
+        config = replace(CONFIG, validation_fold=2)
+        data = {i: tiny_data(i) for i in range(2)}
+        clients = [config.create_client(i, data[i]) for i in data]
+        federated = self.run_and_load(config.create_server('FedAvg'), InProcessTransport(clients))
+        centralized = self.run_and_load(CentralizedLearning(config, data))
+        np.testing.assert_array_equal(centralized['clients_loss'][:, 0], federated['clients_loss'][:, 0])
+        on_test = self.run_and_load(CentralizedLearning(CONFIG, data))
+        self.assertFalse(np.array_equal(centralized['clients_loss'][:, 0], on_test['clients_loss'][:, 0]))
+
     def test_only_the_number_of_epochs_matters_not_how_they_are_divided_in_rounds(self):
         final = [self.run_and_load(CentralizedLearning(replace(CONFIG, number_rounds=rounds, local_epochs=epochs),
                                                        unequal_data()))['clients_loss'][:, -1]

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import tensorflow as tf
 from sklearn.metrics import confusion_matrix
+from sklearn.model_selection import StratifiedKFold
 from tensorflow import keras
 
 
@@ -55,6 +56,23 @@ def check_dataset(data: tuple) -> tuple:
             raise ValueError(f"x_{name} has {len(x)} samples, y_{name} {len(y)}: the order of the data is "
                              f"x_train, x_test, y_train, y_test")
     return x_train, x_test, y_train, y_test
+
+
+def validation_split(client_id: int | str, data: tuple, fold: int, folds: int) -> tuple:
+    """
+    Data of a client for a run that must not look at the test data: the training data is divided into `folds` parts
+    with the same proportions of the classes, part number `fold` takes the place of the test data and the others are
+    the training data. The parts are always the same, so different configurations and seeds can be compared.
+    """
+    x, _, y, _ = check_dataset(data)
+    labels = y.argmax(axis=1)
+    largest_class = np.bincount(labels).max()
+    if largest_class < folds:
+        raise ValueError(f"The training data of client {client_id} cannot be divided into {folds} validation folds: "
+                         f"its largest class has {largest_class} samples")
+    parts = StratifiedKFold(folds, shuffle=True, random_state=0).split(x, labels)
+    training, validation = list(parts)[fold]
+    return x[training], x[validation], y[training], y[validation]
 
 
 def regularization_loss(model: keras.Model):

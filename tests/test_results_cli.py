@@ -7,7 +7,7 @@ import unittest
 
 import numpy as np
 
-from foedus.results.cli import compare, show
+from foedus.results.cli import combine, compare, show
 
 
 def result(name, rounds, clients=2, accuracy=0.5, algorithm='FedAvg'):
@@ -27,6 +27,35 @@ class TestCompare(unittest.TestCase):
             compare(result('run', 8), benchmarks, use_all=False)
         compared = [line.split()[1] for line in output.getvalue().splitlines() if line.startswith('  vs ')]
         self.assertEqual(sorted(compared), ['baseline', 'same_length'])
+
+    def test_validation_run_is_not_compared_with_the_benchmarks(self):
+        run = result('run', 8)
+        run['config']['run_config'] = {'evaluated_on': 'validation fold 0 of 4'}
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            compare(run, [result('same_length', 8)], use_all=True)
+        self.assertIn('validation data', output.getvalue())
+        self.assertNotIn(' vs ', output.getvalue())
+
+
+class TestCombine(unittest.TestCase):
+
+    def test_runs_evaluated_on_different_data_are_not_combined(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runs = []
+            for name in ('test data', 'validation fold 0 of 4'):
+                runs.append(os.path.join(folder, name))
+                os.makedirs(runs[-1])
+                for metric in ('accuracy', 'loss'):
+                    np.save(os.path.join(runs[-1], f'{metric}.npy'), [0.0, 0.5])
+                with open(os.path.join(runs[-1], 'config.json'), 'w') as f:
+                    json.dump({'clients': {'0': {'evaluated_on': name}}}, f)
+            joined = os.path.join(folder, 'joined')
+            with self.assertRaisesRegex(ValueError, 'not evaluated on the same data'):
+                combine(*runs, joined)
+            self.assertFalse(os.path.exists(joined))
+            combine(runs[0], runs[0], joined)
+            self.assertEqual(len(np.load(os.path.join(joined, 'accuracy.npy'))), 3)
 
 
 class TestShow(unittest.TestCase):

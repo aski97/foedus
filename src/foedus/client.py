@@ -1,5 +1,6 @@
 import os
 import logging
+import zlib
 from contextlib import contextmanager
 
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
@@ -13,6 +14,14 @@ import time
 
 # Configure module-level logging with a sensible default. The application can reconfigure if needed.
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
+
+
+def client_seed(seed: int, client_id: int | str) -> int:
+    """
+    Seed of one client, derived from the seed of the run: with the same one for everybody, clients with the same
+    number of samples would shuffle them in the same order.
+    """
+    return int(np.random.SeedSequence([seed, zlib.crc32(str(client_id).encode())]).generate_state(1)[0])
 
 
 class FederatedClient:
@@ -228,7 +237,7 @@ class FederatedClient:
 
     def _evaluate_model(self, model=None) -> np.ndarray:
         """
-        It evaluates the model with test dataset.
+        It evaluates the model on the test data, or on the validation data if the run has a validation fold.
         :param model: model to evaluate, otherwise it loads it.
         :return: numpy array of (accuracy, loss)
         """
@@ -240,7 +249,7 @@ class FederatedClient:
 
         # model is always self._model (the federated or the locally trained weights are loaded in it)
         test_accuracy, test_loss, cm_percentage = self._trainer.evaluate(self.x_test, self.y_test)
-        self.logger.info("Test Loss: %.6f, Test Accuracy: %.6f", test_loss, test_accuracy)
+        self.logger.info("Evaluation: Loss=%.6f Accuracy=%.6f", test_loss, test_accuracy)
         self.logger.info("Confusion Matrix (Percentage):\n%s", cm_percentage)
 
         evaluation_data = np.array([[test_accuracy, test_loss]])
@@ -375,6 +384,7 @@ class FederatedClient:
         local_epochs = {LocalUpdate.TRAIN: self._local_epochs, LocalUpdate.GRADIENT: 0,
                         LocalUpdate.FEDREP: self._head_epochs + self._base_epochs}[self._local_update]
         settings = {'local_update': str(self._local_update), 'local_epochs': local_epochs,
+                    # n_test_samples: the ones used for the evaluation, so validation data if there is a fold
                     'n_train_samples': len(self.y_train), 'n_test_samples': len(self.y_test),
                     'training': self._config.settings()}
         if self._local_update == LocalUpdate.FEDREP:
@@ -386,8 +396,9 @@ class FederatedClient:
         """
         Reproducible training: deterministic TF operations and a fixed random seed for this client (data shuffling,
         dropout, ...). Results then depend neither on the transport nor on the other clients in the same process.
+        :param seed: the same for all the clients of a run: each one derives its own from it and from its id
         """
-        self._seed = seed
+        self._seed = client_seed(seed, self.id)
         tf.config.experimental.enable_op_determinism()
 
     def shuffle_dataset_each_epoch(self, value: bool) -> None:

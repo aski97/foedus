@@ -1,4 +1,5 @@
 import argparse
+from dataclasses import replace
 
 from foedus import FederatedClient, RunConfig
 from config import CONFIGS
@@ -18,8 +19,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument('id', type=int, help='Client ID')
     parser.add_argument('--config', default='FedAvg', choices=CONFIGS, help='The same configuration as the server')
+    parser.add_argument('--validation-fold', type=int, help='The same as the server')
     args = parser.parse_args()
 
     server_address = ('localhost', 12345)
 
-    TcpClientTransport(server_address).run(make_client(args.id, CONFIGS[args.config]))
+    config = CONFIGS[args.config]
+    if args.validation_fold is not None:
+        config = replace(config, validation_fold=args.validation_fold)
+    TcpClientTransport(server_address).run(make_client(args.id, config))

@@ -22,7 +22,8 @@ from collections import defaultdict
 
 import numpy as np
 
-from .store import BENCHMARKS, CENTRALIZED, MODEL, RUNS, list_results, load_result, promote_run, summarize
+from .store import (BENCHMARKS, CENTRALIZED, MODEL, RUNS, TEST_DATA, evaluated_on, list_results, load_result,
+                    promote_run, summarize)
 
 
 def find_results_dir(path: str) -> str:
@@ -90,6 +91,9 @@ def compare(run: dict, benchmarks: list[dict], use_all: bool) -> None:
     s = run["summary"]
     print(f"  final accuracy {s['final_accuracy']:.4f}  best {s['best_accuracy']:.4f} @ round {s['best_accuracy_round']}"
           f"  final loss {s['final_loss']:.4f}  time {fmt_time(run)}")
+    if evaluated_on(run["config"]) != {TEST_DATA}:
+        print("  Evaluated on validation data: it cannot be compared with the benchmarks, which use the test data.")
+        return
     if not pool:
         print("  No benchmark with the same rounds/clients (use --all to compare with every benchmark).")
         return
@@ -155,6 +159,8 @@ def combine(first: str, second: str, output: str) -> None:
     so N + M rounds give N + M + 1 points.
     """
     a, b = load_result(first), load_result(second)
+    if evaluated_on(a["config"]) != evaluated_on(b["config"]):
+        raise ValueError(f"'{first}' and '{second}' were not evaluated on the same data (test or validation)")
     os.makedirs(os.path.join(output, "clients"), exist_ok=True)
     for key, rel in [("accuracy", "accuracy.npy"), ("loss", "loss.npy")]:
         np.save(os.path.join(output, rel), np.concatenate([a[key], b[key][1:]]))

@@ -18,6 +18,8 @@ First version under the name foedus.
   baseline.
 - `RunConfig` describes a whole run (training, clients, rounds, algorithm, seed). An experiment lists its configurations
   by name, and every run is saved with its configuration and its model.
+- Validation data: with `validation_fold` in the `RunConfig` a run is evaluated on a part of the training data,
+  to choose parameters without looking at the test data.
 - The centralized baseline uses the configuration and the clients of the federation, and is saved like any other run.
 - The server logs the accuracy of the global model during the run.
 - The server and the clients check at the first round that they are training the same model, and clients with different
@@ -32,5 +34,6 @@ First version under the name foedus.
 - FedSGD, FedAvgMomentum, FedAdagrad, FedAdam, FedYogi and FedRep now follow the original papers.
 - The server optimizers no longer apply their step to the BatchNormalization statistics, which are averaged.
 - The state of the client optimizer is reset at every round.
+- With a seed, the clients no longer shuffle their data all in the same order: each one derives its own seed.
 - The regularization of the model is included in the training loss.
 - The reported loss is the mean over the samples, not over the batches.

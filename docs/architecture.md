@@ -38,9 +38,9 @@ different machines for a deployment; a new communication protocol only needs a n
 
 `FederatedClient` answers:
 
-- `fit(GlobalModel)`: evaluates the received model on the local test set, runs the local update starting from it
-  (`LocalUpdate.TRAIN`: local epochs; `GRADIENT`: full gradient, no training; `FEDREP`: personal head, then shared
-  base) and returns the update;
+- `fit(GlobalModel)`: evaluates the received model on the local test or validation data, runs the local update starting
+  from it (`LocalUpdate.TRAIN`: local epochs; `GRADIENT`: full gradient, no training; `FEDREP`: personal head, then
+  shared base) and returns the update;
 - `finish(FinalModel)`: evaluates the final model and returns every evaluation (accuracy, loss, confusion matrices
   of every global and locally trained model) and the profiling data.
 
@@ -52,8 +52,8 @@ Each party builds its model from its own code. `compatibility.py` checks them at
 
 - the client compares its model with the server's description and raises an error if they differ. Weights with the same
   shapes are not enough: two networks with different activations could be averaged, but the result is meaningless;
-- the server compares the training settings of the clients, and those of its `RunConfig` if it has one, and logs a
-  warning if they differ, because it can be a choice.
+- the server compares the training settings of the clients and the data they are evaluated on, with each other
+  and with its `RunConfig` if it has one, and logs a warning if they differ, because it can be a choice.
 
 `TrainingConfig` (`training.py`) holds the model and the training settings. The server receives only the model: the
 optimizer of the clients does not concern it.
@@ -75,7 +75,8 @@ comparison fair, it uses the same code as the federation for:
 `set_seed(seed)` makes TF operations deterministic and gives each party its own random state:
 
 - the server sets the seed right before building the initial model;
-- every client sets the seed in `prepare()`, before building its model (e.g. dropout seeds), and
+- every client derives its own seed from the one of the run and from its id, so that the clients do not shuffle their
+  data in the same order. It sets it in `prepare()`, before building its model (e.g. dropout seeds), and
   shuffles its data with its own generator.
 
 So a run does not depend on the transport or on the order in which clients run: TCP and in-process runs of the same

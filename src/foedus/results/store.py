@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 BENCHMARKS = "benchmarks"
 RUNS = "runs"
 CENTRALIZED = "Centralized"  # algorithm name of the centralized runs
+TEST_DATA = "test data"  # what the runs are evaluated on, unless they have a validation fold
 CONFIG = "config.json"
 MODEL = "model.json"
 
@@ -42,6 +43,15 @@ MODEL = "model.json"
 def result_name(name: str, rounds: int, clients: int, tag: str | None = None) -> str:
     """:param name: name of the configuration, or of the algorithm for the runs without one"""
     return f"{name}_{rounds}r_{clients}c" + (f"_{tag}" if tag else "")
+
+
+def evaluated_on(config: dict) -> set[str]:
+    """
+    Data that gave the accuracy of a run, from its config.json. Only a run evaluated on {TEST_DATA} can be compared with
+    a benchmark. The clients count too: over TCP they may have a configuration different from the one of the server.
+    """
+    sources = [config.get("run_config") or {}, *(config.get("clients") or {}).values()]
+    return {source["evaluated_on"] for source in sources if "evaluated_on" in source} or {TEST_DATA}
 
 
 def summarize(accuracy, loss) -> dict:
@@ -131,6 +141,9 @@ class RunStore:
         self.architecture = architecture
         self.created_at = _dt.datetime.now()
         name = run_config["name"] if run_config else algorithm["name"]
+        fold = (run_config or {}).get("validation_fold")
+        if fold is not None:
+            name += f"_val{fold}"
         stamp = self.created_at.strftime("%Y-%m-%d_%H%M%S")
         self.path = os.path.join(self.results_dir, RUNS,
                                  f"{stamp}_{result_name(name, number_rounds, number_clients, tag)}")
@@ -230,6 +243,8 @@ def promote_run(run_path: str, name: str | None = None) -> str:
     run_path = os.path.abspath(run_path)
     results_dir = os.path.dirname(os.path.dirname(run_path))
     cfg = load_result(run_path)["config"]
+    if evaluated_on(cfg) != {TEST_DATA}:
+        raise ValueError(f"'{run_path}' was evaluated on validation data: a benchmark needs the test data")
     if name is None:
         config_name = (cfg.get("run_config") or {}).get("name")
         name = result_name(config_name or cfg["algorithm"]["name"], cfg["number_rounds"], cfg["number_clients"])

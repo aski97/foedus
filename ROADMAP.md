@@ -19,9 +19,7 @@ Ideas without a version are in the [backlog](#backlog).
 - [ ] New algorithms for heterogeneous data: FedProx and SCAFFOLD
 
 **Running experiments**
-- [ ] Validation data for each client, to choose parameters and stop a run without looking at the test data
 - [ ] Stop conditions: target accuracy reached, no more improvement, time limit
-- [ ] A different random seed for each client (today they all use the seed of the run)
 - [ ] Studies: run several configurations and seeds with one command, and summarize them in a table
 - [ ] Comparison of the results over several seeds, with mean and deviation, instead of single runs
 - [ ] Final weights of the model saved with every run

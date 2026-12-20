@@ -26,6 +26,7 @@ if __name__ == "__main__":
     parser.add_argument('--local-epochs', type=int, help='Epochs per round (default: from the configuration)')
     parser.add_argument('--optimizer', choices=OPTIMIZERS, help='Optimizer of this client only (needs --lr)')
     parser.add_argument('--lr', type=float, help='Learning rate of --optimizer')
+    parser.add_argument('--validation-fold', type=int, help='The same as the server')
     args = parser.parse_args()
     if (args.optimizer is None) != (args.lr is None):
         parser.error('--optimizer and --lr must be used together')
@@ -36,4 +37,6 @@ if __name__ == "__main__":
     config = replace(config, local_epochs=args.local_epochs or config.local_epochs)
     if args.optimizer is not None:
         config = replace(config, training=replace(config.training, optimizer=OPTIMIZERS[args.optimizer](args.lr)))
+    if args.validation_fold is not None:
+        config = replace(config, validation_fold=args.validation_fold)
     TcpClientTransport(server_address).run(make_client(args.id, config))

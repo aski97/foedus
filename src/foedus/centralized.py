@@ -30,7 +30,8 @@ class CentralizedLearning(RecordedRun):
         if len(data) != config.number_clients:
             raise ValueError(f"The configuration has {config.number_clients} clients, the data {len(data)}")
         self._config = config
-        self._data = {client_id: check_dataset(data[client_id]) for client_id in sorted(data, key=client_sort_key)}
+        self._data = {client_id: config.split(client_id, check_dataset(data[client_id]))
+                      for client_id in sorted(data, key=client_sort_key)}
         self.set_run_config(CENTRALIZED, {key: value for key, value in config.settings().items()
                                           if key not in ('algorithm', 'algorithm_params')})
 
@@ -69,7 +70,7 @@ class CentralizedLearning(RecordedRun):
                             describe_model(model))
 
     def _evaluate(self, trainer: ModelTrainer) -> list[tuple]:
-        """(accuracy, loss, confusion matrix) of the current model on the test set of every client."""
+        """(accuracy, loss, confusion matrix) of the current model on the test or validation data of every client."""
         return [trainer.evaluate(x_test, y_test) for _, x_test, _, y_test in self._data.values()]
 
     def _reports(self, evaluations: list) -> list[ClientReport]:

@@ -9,6 +9,7 @@ How to write a server and its clients, run them and read the results. For a comp
 * [Server](#server)
 * [Running](#running)
 * [Run configurations](#run-configurations)
+* [Validation data](#validation-data)
 * [Centralized baseline](#centralized-baseline)
 * [Reproducible runs](#reproducible-runs)
 * [Results](#results)
@@ -109,7 +110,7 @@ first round foedus checks them:
 | Difference | What happens |
 |---|---|
 | Model | The client stops before training and lists the differences. Over TCP they are shown on the client; the server only sees that it disconnected |
-| Optimizer, loss, metric, batch size | The training continues. The server logs a warning if the clients differ from each other or from its [run configuration](#run-configurations). The settings of every client are saved with the run |
+| Optimizer, loss, metric, batch size, [validation fold](#validation-data) | The training continues. The server logs a warning if the clients differ from each other or from its [run configuration](#run-configurations). The settings of every client are saved with the run |
 | Local epochs | Nothing: every client can have its own |
 
 ## Running
@@ -170,6 +171,7 @@ CONFIGS = {
 | `local_epochs` | training epochs of a client in each round; not used by FedSGD and FedRep | 1 |
 | `algorithm`, `algorithm_params` | class of the algorithm and its parameters | FedAvg |
 | `seed` | makes the run [reproducible](#reproducible-runs) | not set |
+| `validation_fold`, `validation_folds` | evaluate on [validation data](#validation-data): which part, out of how many | not set, 4 |
 
 A configuration creates the server and the clients:
 
@@ -182,6 +184,27 @@ for name, run_config in CONFIGS.items():
 
 The name and the values of the configuration are saved with the results. Over TCP, server and clients must use the same
 configuration.
+
+## Validation data
+
+Parameters chosen by looking at the test data make the results look better than they are. With `validation_fold` the
+training data of every client is divided into `validation_folds` parts with the same proportions of the classes: the
+model is evaluated on one part and trained on the others. The test data is not used.
+
+```python
+folds = [replace(BASE, validation_fold=i) for i in range(BASE.validation_folds)]
+```
+
+Choose the parameters with the best mean over the folds, then train once without `validation_fold`: on all the training
+data, evaluated on the test data. The parts are the same for every seed and configuration, so the results can be
+compared.
+
+These runs have `_val<fold>` in their name and cannot be promoted to benchmarks or combined with runs evaluated on the
+test data. The programs of the experiments have the option `--validation-fold`; over TCP, give it to the server and to
+the clients.
+
+The data is divided after its preparation: statistics computed on the training data, such as the mean used to
+standardize it, also include the validation part.
 
 ## Centralized baseline
 
@@ -200,14 +223,14 @@ on every client after each block of `local_epochs`. The algorithm is ignored. Th
 other run, and the options of the [server](#server) about the results (folder, tag, metadata, plots) work here too.
 
 The baseline often needs fewer epochs: the saved curve shows when it stops improving. To shorten it, change the
-configuration: `replace(BASE, number_rounds=8)`. For a benchmark, choose the length on validation data, not on the test
-data.
+configuration: `replace(BASE, number_rounds=8)`. For a benchmark, choose the length on
+[validation data](#validation-data), not on the test data.
 
 ## Reproducible runs
 
 Call `set_seed(seed)` on the server and on every client, or use the `seed` of a
-[run configuration](#run-configurations). The result then does not depend on the transport or on the order of the
-clients.
+[run configuration](#run-configurations). The seed is the same for everybody: every client derives its own from it and
+from its id. The result then does not depend on the transport or on the order of the clients.
 
 ## Results
 

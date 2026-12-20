@@ -41,7 +41,7 @@ class ClientUpdate:
     weights: list
     gradients: list | None  # only with LocalUpdate.GRADIENT
     n_training_samples: int
-    evaluation: tuple[float, float]  # (accuracy, loss) of the received model on the client's test set
+    evaluation: tuple[float, float]  # (accuracy, loss) of the received model on the client's test or validation data
     settings: dict | None = None  # first round only: how this client trains, saved with the results
 
 
