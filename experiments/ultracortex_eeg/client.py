@@ -1,7 +1,7 @@
 import argparse
 from dataclasses import replace
 
-from foedus import FederatedClient, RunConfig
+from foedus import FederatedClient, RunConfig, configure_logging
 from config import CONFIGS
 from data import load_subject
 
@@ -21,6 +21,7 @@ if __name__ == "__main__":
     parser.add_argument('--config', default='FedAvg', choices=CONFIGS, help='The same configuration as the server')
     parser.add_argument('--validation-fold', type=int, help='The same as the server')
     args = parser.parse_args()
+    configure_logging()
 
     server_address = ('localhost', 12345)
 

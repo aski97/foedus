@@ -3,7 +3,7 @@ from sklearn.datasets import load_digits
 from sklearn.model_selection import train_test_split
 from tensorflow import keras
 
-from foedus import FederatedClient, FederatedServer, TrainingConfig
+from foedus import FederatedClient, FederatedServer, TrainingConfig, configure_logging
 from foedus.aggregation import FedAvg
 from foedus.transport import InProcessTransport
 
@@ -32,6 +32,7 @@ config = TrainingConfig(
 )
 
 if __name__ == "__main__":
+    configure_logging()  # show the progress of the run
     clients = [FederatedClient(config, client_id=i, data=load_data(i)) for i in range(N_CLIENTS)]
 
     server = FederatedServer(build_model, number_clients=N_CLIENTS, number_rounds=20)

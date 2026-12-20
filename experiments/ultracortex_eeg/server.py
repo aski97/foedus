@@ -1,6 +1,7 @@
 import argparse
 from dataclasses import replace
 
+from foedus import configure_logging
 from foedus.transport import InProcessTransport, TcpServerTransport
 from config import CONFIGS
 from model import CLASSES
@@ -17,6 +18,7 @@ if __name__ == "__main__":
     parser.add_argument('--inprocess', action='store_true',
                         help='Run the clients in this process instead of waiting for them on TCP')
     args = parser.parse_args()
+    configure_logging()
 
     server_address = ('localhost', 12345)
 

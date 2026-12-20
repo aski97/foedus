@@ -11,6 +11,7 @@ How to write a server and its clients, run them and read the results. For a comp
 * [Run configurations](#run-configurations)
 * [Validation data](#validation-data)
 * [Centralized baseline](#centralized-baseline)
+* [Messages](#messages)
 * [Reproducible runs](#reproducible-runs)
 * [Results](#results)
 * [Costs](#costs)
@@ -225,6 +226,23 @@ other run, and the options of the [server](#server) about the results (folder, t
 The baseline often needs fewer epochs: the saved curve shows when it stops improving. To shorten it, change the
 configuration: `replace(BASE, number_rounds=8)`. For a benchmark, choose the length on
 [validation data](#validation-data), not on the test data.
+
+## Messages
+
+foedus does not configure the logging of the application: without a call, it shows only warnings and errors. To see
+the progress of the runs, call once at the start of the program:
+
+```python
+from foedus import configure_logging
+
+configure_logging()                                   # foedus: INFO, TensorFlow: WARNING
+configure_logging("WARNING", framework_level="ERROR")  # quieter
+```
+
+`level` is for the messages of foedus, `framework_level` for those of TensorFlow. The C++ messages that TensorFlow
+prints while it is imported follow the `TF_CPP_MIN_LOG_LEVEL` environment variable, which must be set before
+TensorFlow is imported. If the application has not set it, foedus sets it to `2` (only errors), which takes effect
+when foedus is imported before TensorFlow.
 
 ## Reproducible runs
 

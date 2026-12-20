@@ -2,12 +2,11 @@
 import time
 
 import numpy as np
-import tensorflow as tf
-from tensorflow import keras
 
 from .compatibility import describe_model
 from .costs import peak_memory_mb
 from .messages import client_sort_key
+from .randomness import Randomness
 from .results.completed_run import ClientResult
 from .results.recorded_run import RecordedRun
 from .results.store import CENTRALIZED
@@ -43,12 +42,9 @@ class CentralizedLearning(RecordedRun):
         :return: folder of the saved run
         """
         start = time.perf_counter()
-        if self._config.seed is not None:
-            # same seed, same initial model as the federation
-            keras.utils.set_random_seed(self._config.seed)
-            tf.config.experimental.enable_op_determinism()
-        rng = np.random.RandomState(self._config.seed)
-        model = self._config.training.create_compiled_model()
+        randomness = Randomness(self._config.seed)
+        with randomness.scope():  # same seed, same initial model as the federation
+            model = self._config.training.create_compiled_model()
         self._check_class_names(model)
         trainer = ModelTrainer(model, self._config.training)
         x_train, y_train = (np.concatenate([data[i] for data in self._data.values()]) for i in (0, 2))
@@ -58,7 +54,7 @@ class CentralizedLearning(RecordedRun):
         for round_index in range(self.number_rounds):
             training_start = time.perf_counter()
             for _ in range(self._config.local_epochs):
-                x_train, y_train = shuffle_together(rng, x_train, y_train)
+                x_train, y_train = shuffle_together(randomness.generator, x_train, y_train)
                 trainer.train_epoch(x_train, y_train)
             training_end = time.perf_counter()
             evaluations.append(self._evaluate(trainer))

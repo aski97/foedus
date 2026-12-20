@@ -17,7 +17,7 @@ class TestSaveRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as results_dir:
             paths = set()
             for _ in range(5):
-                random.seed(0)  # as keras.utils.set_random_seed does in runs with the same seed
+                random.seed(0)  # an application may fix the random state before every run
                 paths.add(save_run(run, results_dir))
             self.assertEqual(len(paths), 5)
             self.assertEqual(len(list_results(results_dir, 'runs')), 5)

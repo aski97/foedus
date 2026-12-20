@@ -3,7 +3,7 @@ from dataclasses import replace
 
 from tensorflow import keras
 
-from foedus import FederatedClient, RunConfig
+from foedus import FederatedClient, RunConfig, configure_logging
 from config import CONFIGS
 from data import load_subject
 
@@ -28,6 +28,7 @@ if __name__ == "__main__":
     parser.add_argument('--lr', type=float, help='Learning rate of --optimizer')
     parser.add_argument('--validation-fold', type=int, help='The same as the server')
     args = parser.parse_args()
+    configure_logging()
     if (args.optimizer is None) != (args.lr is None):
         parser.error('--optimizer and --lr must be used together')
 

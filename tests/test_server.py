@@ -103,8 +103,8 @@ class TestFederatedServer(unittest.TestCase):
         rounds = 3
         clients = [ScriptedClient(1, n_samples=10, delta=1.0), ScriptedClient(2, n_samples=30, delta=-1.0)]
         server = self.make_server(2, rounds)
-        initial = server._initialize_global_model()
         server.run(ScriptedTransport(clients))
+        initial = clients[0].requests[0].weights
 
         step = (10 * 1.0 + 30 * -1.0) / 40  # FedAvg: mean of the client updates weighted by their samples
         for client in clients:
@@ -208,8 +208,8 @@ class TestFederatedServer(unittest.TestCase):
         rounds = 3
         clients = [ScriptedClient(1, delta=1.0), ScriptedClient(2, delta=1.0)]
         server = self.make_server(2, rounds, FedAvgMomentum(beta=0.9))
-        initial = server._initialize_global_model()
         server.run(ScriptedTransport(clients))
+        initial = clients[0].requests[0].weights
         final = clients[0].requests[-1].weights
         momentum_shift = sum(0.9 ** k * (rounds - k) for k in range(rounds))  # sum of m_t with Delta_t = 1
         trainable = [v.trainable for v in tiny_model().weights]

@@ -1,6 +1,7 @@
 import argparse
 from dataclasses import replace
 
+from foedus import configure_logging
 from foedus.centralized import CentralizedLearning
 from config import CENTRALIZED
 from data import load_subject
@@ -15,6 +16,7 @@ if __name__ == "__main__":
                         help='Evaluate on this part (0, 1, ...) of the training data instead of the test data')
     parser.add_argument('--tag', help='Suffix for the run folder in results/runs/')
     args = parser.parse_args()
+    configure_logging()
 
     config = replace(CENTRALIZED, number_rounds=args.rounds or CENTRALIZED.number_rounds)
     if args.validation_fold is not None:

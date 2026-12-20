@@ -40,6 +40,8 @@ clients = [FederatedClient(config, client_id=i, data=load_data(i)) for i in rang
 The server chooses the algorithm and how to reach the clients:
 
 ```python
+configure_logging()  # show the progress of the run
+
 server = FederatedServer(build_model, number_clients=5, number_rounds=20)
 server.set_aggregation_algorithm(FedAvg())
 

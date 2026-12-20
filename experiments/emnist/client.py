@@ -1,7 +1,7 @@
 import argparse
 from dataclasses import replace
 
-from foedus import FederatedClient, RunConfig
+from foedus import FederatedClient, RunConfig, configure_logging
 from config import CONFIGS
 from data import describe_source, load_client_data
 
@@ -26,6 +26,7 @@ if __name__ == "__main__":
     parser.add_argument('--local-epochs', type=int, help='Epochs per round (default: from the configuration)')
     parser.add_argument('--validation-fold', type=int, help='The same as the server')
     args = parser.parse_args()
+    configure_logging()
 
     server_address = ('localhost', 12345)
 

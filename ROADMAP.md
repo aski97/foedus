@@ -28,7 +28,6 @@ Ideas without a version are in the [backlog](#backlog).
 
 **Library**
 - [ ] Simpler interface for writing a custom aggregation algorithm
-- [ ] Logging configured by the application, not by the library
 - [ ] Client tests that use only the public methods, so that the internal code can change freely
 
 **Performance**
@@ -62,6 +61,7 @@ Ideas without a version are in the [backlog](#backlog).
 **Machine learning frameworks**
 - [ ] Models independent of TensorFlow/Keras, behind a common interface
 - [ ] PyTorch support
+- [ ] Installation without GPU support, for machines without an NVIDIA GPU
 
 ## Backlog
 

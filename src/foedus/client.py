@@ -1,19 +1,14 @@
-import os
 import logging
 import zlib
 from contextlib import contextmanager
 
-os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 import numpy as np
-import tensorflow as tf
 from tensorflow import keras
 from .compatibility import check_same_model, describe_model
 from .messages import ClientReport, ClientUpdate, FinalModel, GlobalModel, LocalUpdate
+from .randomness import Randomness
 from .training import ModelTrainer, TrainingConfig, check_dataset, shuffle_together
 import time
-
-# Configure module-level logging with a sensible default. The application can reconfigure if needed.
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
 
 
 def client_seed(seed: int, client_id: int | str) -> int:
@@ -47,9 +42,7 @@ class FederatedClient:
         # per-client logger
         self.logger = logging.getLogger(f"{__name__}.client_{client_id}")
 
-        # random seed of this client (set_seed): data shuffling and TF random state
-        self._seed = None
-        self._rng = None
+        self._randomness = Randomness()  # with a seed after set_seed
         self._prepared = False
 
         self.weights = None
@@ -179,7 +172,7 @@ class FederatedClient:
 
         for epoch in range(epochs):
             if self._shuffle_dataset_each_epoch:
-                self.x_train, self.y_train = shuffle_together(self._rng, self.x_train, self.y_train)
+                self.x_train, self.y_train = shuffle_together(self._randomness.generator, self.x_train, self.y_train)
                 self.logger.debug("Shuffled training dataset for epoch %d", epoch + 1)
 
             accuracy, loss = self._trainer.train_epoch(self.x_train, self.y_train, variables)
@@ -219,17 +212,13 @@ class FederatedClient:
     def prepare(self) -> None:
         """
         Build the compiled local model. Called once by the transports before the first request (later calls do
-        nothing). With a seed, the random state is set here, so the client's randomness does not depend on what ran
-        before it in the same process. Setting the seed affects the whole process: clients (and a server) sharing a
-        process must be prepared one at a time, not from concurrent threads.
+        nothing). With a seed, the model is built with the client's own random state, so its randomness does not
+        depend on what ran before it in the same process, nor on the order in which clients are prepared.
         """
         if self._prepared:
             return
-        if self._seed is not None:
-            keras.utils.set_random_seed(self._seed)
-        # own generator for data shuffling: clients sharing a process do not draw from the same sequence
-        self._rng = np.random.RandomState(self._seed)
-        self._model = self._load_compiled_model()
+        with self._randomness.scope():
+            self._model = self._load_compiled_model()
         self._trainer = ModelTrainer(self._model, self._config)
         self._prepared = True
 
@@ -291,8 +280,7 @@ class FederatedClient:
         dropout, ...). Results then depend neither on the transport nor on the other clients in the same process.
         :param seed: the same for all the clients of a run: each one derives its own from it and from its id
         """
-        self._seed = client_seed(seed, self.id)
-        tf.config.experimental.enable_op_determinism()
+        self._randomness = Randomness(client_seed(seed, self.id))
 
     def shuffle_dataset_each_epoch(self, value: bool) -> None:
         """If True it shuffles the training dataset randomly before each epoch. Enabled by default."""

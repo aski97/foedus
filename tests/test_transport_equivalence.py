@@ -53,11 +53,8 @@ class TestTransportEquivalence(unittest.TestCase):
         deadline = time.time() + 30
         while transport.port is None and time.time() < deadline:  # listening: the initial model is built
             time.sleep(0.01)
-        # server and clients share this process: they are prepared one at a time, after the server's initial
-        # model, because both set the random seed of the process
+        # server and clients share this process, and each client prepares its model in its own thread
         clients = seeded_clients(range(N_CLIENTS))
-        for client in clients:
-            client.prepare()
         client_threads = [threading.Thread(target=TcpClientTransport(('localhost', transport.port)).run,
                                            args=(client,), daemon=True) for client in clients]
         for thread in client_threads:

@@ -75,16 +75,19 @@ comparison fair, it uses the same code as the federation for:
 
 ## Reproducibility
 
-`set_seed(seed)` makes TF operations deterministic and gives each party its own random state:
+Every party (server, client, centralized baseline) keeps everything random in a `Randomness` (`randomness.py`).
+`set_seed(seed)` gives it a seed, which makes TF operations deterministic and the party reproducible:
 
-- the server sets the seed right before building the initial model;
+- the server builds the initial model in the scope of its `Randomness`;
 - every client derives its own seed from the one of the run and from its id, so that the clients do not shuffle their
-  data in the same order. It sets it in `prepare()`, before building its model (e.g. dropout seeds), and
-  shuffles its data with its own generator.
+  data in the same order. It builds its model in the scope of its `Randomness` in `prepare()` (e.g. dropout seeds),
+  and shuffles its data with its generator.
 
-So a run does not depend on the transport or on the order in which clients run: TCP and in-process runs of the same
-seeded configuration give bit-identical models and evaluations (`tests/test_transport_equivalence.py`). The seed is
-global to the process: parties sharing a process are prepared one at a time (`InProcessTransport` does it).
+Keras draws the random values of a model when the model is built, so that is the code run in the scope: one scope at
+a time, and the random state of Python and NumPy is restored afterwards. The global seed of TensorFlow stays set, so
+that random operations without their own seed remain reproducible. So a run does not depend on the transport, on the
+order in which clients are prepared and run, or on what ran before in the process: TCP and in-process runs of the
+same seeded configuration give bit-identical models and evaluations (`tests/test_transport_equivalence.py`).
 
 ## Transports
 

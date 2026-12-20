@@ -2,6 +2,9 @@
 Client-side behaviour required by the aggregation algorithms (no network: internal methods are called directly).
 """
 import os
+import random
+import threading
+import time
 import unittest
 
 os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '3')
@@ -188,6 +191,44 @@ class TestSeed(unittest.TestCase):
     def test_seed_of_a_client_is_the_same_in_every_process(self):
         # over TCP every client is another process: a fixed value also detects a seed that changes at every start
         self.assertEqual(client_seed(1, 'a'), 121187926)
+
+    def test_a_client_prepared_meanwhile_does_not_change_the_training(self):
+        # the dropout seeds are drawn when the model is built: the slow client pauses before the dropout layer, while
+        # another client is prepared in this thread
+        def model_with_dropout(pause=0.0):
+            def build():
+                hidden = keras.layers.Dense(8, activation='relu')
+                time.sleep(pause)
+                return keras.Sequential([keras.Input((4,)), hidden, keras.layers.Dropout(0.5),
+                                         keras.layers.Dense(3, activation='softmax')])
+            return build
+
+        initial = model_with_dropout()().get_weights()
+
+        def trained_weights(client):
+            return client.fit(GlobalModel(initial, FedAvg().client_instructions())).weights
+
+        alone = tiny_client(0, model=model_with_dropout())
+        slow = tiny_client(0, model=model_with_dropout(pause=0.5))
+        other = tiny_client(1)
+        for client in (alone, slow, other):
+            client.set_seed(1)
+        thread = threading.Thread(target=slow.prepare)
+        thread.start()
+        time.sleep(0.1)
+        other.prepare()
+        thread.join()
+        for expected, got in zip(trained_weights(alone), trained_weights(slow)):
+            np.testing.assert_array_equal(expected, got)
+
+    def test_the_random_state_of_the_application_is_not_changed(self):
+        random.seed(5)
+        np.random.seed(5)
+        expected = (random.random(), np.random.random())
+        random.seed(5)
+        np.random.seed(5)
+        prepared_client()
+        self.assertEqual((random.random(), np.random.random()), expected)
 
     def test_clients_with_the_same_seed_shuffle_their_data_in_different_orders(self):
         self.assertNotEqual(self.order_of_the_samples(0), self.order_of_the_samples(1))

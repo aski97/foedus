@@ -32,12 +32,16 @@ First version under the name foedus.
 - The project is a Python package, `foedus`, managed with uv.
 - Local training and evaluation are about 3 to 6 times faster.
 - Aggregation algorithms receive the list of `ClientUpdate` sent by the clients, instead of a dictionary.
+- foedus no longer configures the logging of the application when it is imported: `configure_logging()` shows the
+  progress of the runs and sets how much TensorFlow writes. TensorFlow errors are no longer hidden.
 
 ### Fixed
 - FedSGD, FedAvgMomentum, FedAdagrad, FedAdam, FedYogi and FedRep now follow the original papers.
 - The server optimizers no longer apply their step to the BatchNormalization statistics, which are averaged.
 - The state of the client optimizer is reset at every round.
 - With a seed, the clients no longer shuffle their data all in the same order: each one derives its own seed.
+- The seed of a run no longer changes the random state of Python and NumPy in the application, and clients sharing a
+  process can be prepared in any order or at the same time.
 - The regularization of the model is included in the training loss.
 - The reported loss is the mean over the samples, not over the batches.
 - `foedus-results combine` saves the total time of both runs, not only of the second one, and refuses runs that are not

@@ -1,11 +1,8 @@
-import logging
 import os
 import time
 from collections.abc import Callable
 
-os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 import numpy as np
-import tensorflow as tf
 from tensorflow import keras
 
 from .aggregation import AggregationAlgorithm, FedAvg
@@ -16,8 +13,7 @@ from .transport.base import ClientProxy, ServerTransport
 from .results.completed_run import ClientResult
 from .results.recorded_run import RecordedRun
 from .results.store import TEST_DATA, describe_algorithm
-
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
+from .randomness import Randomness
 
 
 class FederatedServer(RecordedRun):
@@ -40,7 +36,7 @@ class FederatedServer(RecordedRun):
         self._save_weights_path = save_weights_path
         self.aggregation_algorithm = FedAvg()
         self.weights = None
-        self._seed = None
+        self._randomness = Randomness()
 
     def run(self, transport: ServerTransport) -> str:
         """
@@ -50,13 +46,14 @@ class FederatedServer(RecordedRun):
         :return: folder of the saved run
         """
         t_start = time.perf_counter()
-        # built before the seeded initialization, so that it does not change the random state that follows it
-        model = self._build_model()
+        with self._randomness.scope():  # the initial global model is reproducible with set_seed
+            model = self._build_model()
         self._check_class_names(model)
         self.aggregation_algorithm.trainable_arrays = [bool(variable.trainable) for variable in model.weights]
         architecture = describe_model(model)
         if self.weights is None:
-            self.weights = self._initialize_global_model()
+            self.weights = model.get_weights()
+            self.logger.info("Initialized global model with %d weight tensors", len(self.weights))
         try:
             clients = transport.connect(self.number_clients)
             t_connected = time.perf_counter()
@@ -104,16 +101,6 @@ class FederatedServer(RecordedRun):
                             costs=costs, bytes_to_client=client.bytes_to_client,
                             bytes_from_client=client.bytes_from_client,
                             peak_memory_mb=valid_measure(report.peak_memory_mb))
-
-    def _initialize_global_model(self) -> list:
-        """
-        Initial weights of the global model, set by the "kernel_initializer" of the layers (reproducible with set_seed).
-        """
-        if self._seed is not None:
-            keras.utils.set_random_seed(self._seed)
-        weights = self._build_model().get_weights()
-        self.logger.info("Initialized global model with %d weight tensors", len(weights))
-        return weights
 
     def _warn_about_different_settings(self, settings: dict) -> None:
         """
@@ -176,5 +163,4 @@ class FederatedServer(RecordedRun):
 
     def set_seed(self, seed: int = 1) -> None:
         """Reproducible runs: deterministic TF operations and the same initial global model (random seed)."""
-        self._seed = seed
-        tf.config.experimental.enable_op_determinism()
+        self._randomness = Randomness(seed)
