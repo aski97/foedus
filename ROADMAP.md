@@ -62,6 +62,10 @@ Ideas without a version are in the [backlog](#backlog).
 - [ ] Docker images for server and clients
 - [ ] Monitoring of a running federation
 
+**Machine learning frameworks**
+- [ ] Models independent of TensorFlow/Keras, behind a common interface
+- [ ] PyTorch support
+
 ## Backlog
 
 - [ ] Documentation website
