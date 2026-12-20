@@ -38,16 +38,8 @@ class PlotGenerator:
 
             self._plot_confusion_matrix(run.confusion_matrix, run.class_names)
 
-            if any(client.profiling is not None for client in run.clients.values()):
-                self._plot_profiling_data('training_n_instructions',
-                                            "Total instructions during training",
-                                            "# instructions", run)
-                self._plot_profiling_data('training_execution_time',
-                                            "Total training execution time",
-                                            "seconds", run)
-                self._plot_profiling_data('max_ram_used',
-                                            "Max memory used during training",
-                                            "GB", run)
+            if (training_time := run.clients_cost('training_time_s')) is not None:
+                self._plot_training_time(training_time, run)
 
             logger.info("All plots generated.")
 
@@ -104,28 +96,14 @@ class PlotGenerator:
         fig.tight_layout()
         self._finish(fig, "confusion_matrix")
 
-    def _plot_profiling_data(self, data_type: str, title: str, y_label: str, run: CompletedRun):
-        """Generates a stem plot for a given profiling metric."""
-        clients = []
-        data = []
-
+    def _plot_training_time(self, training_time: np.ndarray, run: CompletedRun):
+        """Plots the training time of each client over the rounds: the slowest one sets the length of a round."""
         fig = Figure()
         ax = fig.subplots()
-        ax.set_title(title)
-
-        for client_id, client in run.clients.items():
-            clients.append(f"C{client_id}")
-
-            if data_type == "training_execution_time":
-                val = client.training_time_s
-            else:
-                val = (client.profiling or {}).get(data_type, 0)
-
-            if data_type == "max_ram_used":
-                val = val / (1024.0 * 1024.0)  # convert from KB to GB
-
-            data.append(val)
-
-        ax.stem(clients, data)
-        ax.set_ylabel(y_label)
-        self._finish(fig, f"profiling_{data_type}")
+        fig.suptitle('Training Time (Per-Client)')
+        for client_id, values in zip(run.clients, training_time):
+            ax.plot(range(1, len(values) + 1), values, label=f'Client {client_id}', marker='o')
+        ax.set_xlabel('Rounds')
+        ax.set_ylabel('Seconds')
+        ax.legend()
+        self._finish(fig, "training_time_per_client")

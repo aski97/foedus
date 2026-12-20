@@ -88,10 +88,14 @@ class TestTransportEquivalence(unittest.TestCase):
                 tcp_config = json.load(open(os.path.join(tcp[1], 'config.json')))
                 in_process_config = json.load(open(os.path.join(in_process[1], 'config.json')))
                 self.assertEqual((tcp_config['transport'], in_process_config['transport']), ('tcp', 'in_process'))
-                for client in tcp_config['clients'].values():  # payload bytes counted by the TCP transport
-                    self.assertGreater(client['bytes_sent'], 0)
-                    self.assertGreater(client['bytes_received'], 0)
-                self.assertNotIn('bytes_sent', in_process_config['clients']['0'])
+                for client_id, client in tcp_config['clients'].items():
+                    in_process_client = in_process_config['clients'][client_id]
+                    for traffic in ('bytes_to_client', 'bytes_from_client'):
+                        # in process only the arrays are counted, without what the codec adds
+                        self.assertGreater(in_process_client[traffic], 0)
+                        self.assertGreater(client[traffic], in_process_client[traffic])
+                    self.assertGreater(client['peak_memory_mb'], 0)
+                    self.assertNotIn('peak_memory_mb', in_process_client)  # the process is shared by the clients
 
     def test_in_process_result_does_not_depend_on_client_order(self):
         # each client has its own random generator: running them in another order changes nothing

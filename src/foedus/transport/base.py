@@ -20,9 +20,9 @@ class ClientUnavailable(ConnectionError):
 class ClientProxy(ABC):
     """The server's view of one client."""
 
-    # payload bytes exchanged with the client (None when nothing is transmitted, e.g. in the same process)
-    bytes_sent: int | None = None
-    bytes_received: int | None = None
+    # payload bytes exchanged with the client since it connected (None if the transport does not count them)
+    bytes_to_client: int | None = None
+    bytes_from_client: int | None = None
 
     @abstractmethod
     def fit(self, request: GlobalModel) -> ClientUpdate:

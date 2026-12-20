@@ -10,7 +10,7 @@ from foedus import RunConfig
 from foedus.centralized import CentralizedLearning
 from foedus.results.store import load_result
 from foedus.transport import InProcessTransport
-from tests.clients import tiny_config, tiny_data
+from tests.clients import slow_evaluations, tiny_config, tiny_data
 
 CONFIG = RunConfig(training=tiny_config(), number_clients=2, number_rounds=2, local_epochs=3, seed=0)
 
@@ -76,6 +76,23 @@ class TestCentralizedLearning(unittest.TestCase):
         self.assertEqual((config['algorithm']['name'], config['run_config']['local_epochs']), ('Centralized', 3))
         self.assertNotIn('algorithm', config['run_config'])  # no aggregation took place
         self.assertTrue(os.listdir(os.path.join(path, 'plots')))
+
+    def test_costs_are_those_of_the_whole_run(self):
+        data = unequal_data()
+        with slow_evaluations(0.4):
+            result = self.run_and_load(CentralizedLearning(CONFIG, data))
+        self.assertGreaterEqual(result['costs']['evaluation_time_s'][-1], 0.8)  # on both clients
+        self.assertLess(result['costs']['training_time_s'][-1], 0.8)  # the first round also compiles the model
+        totals = result['config']['costs']
+        for name in ('training_time_s', 'evaluation_time_s'):
+            self.assertEqual(result['costs'][name].shape, (CONFIG.number_rounds,))
+            self.assertTrue((result['costs'][name] > 0).all())
+            self.assertAlmostEqual(totals[name], result['costs'][name].sum(), places=3)
+        self.assertGreater(totals['peak_memory_mb'], 0)
+        # no client trains and nothing is exchanged: only the size of the data to collect is known
+        self.assertTrue(all(costs is None for costs in result['clients_costs'].values()))
+        x_train, _, y_train, _ = data[1]
+        self.assertEqual(result['config']['clients']['1']['training_data_bytes'], x_train.nbytes + y_train.nbytes)
 
     def test_confusion_matrix_is_the_one_of_the_final_model(self):
         x_train, x_test, y_train, y_test = tiny_data(0)

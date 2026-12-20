@@ -65,7 +65,7 @@ class TestSameModel(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"client 2 .*\n.*activation: tanh, the server has relu"):
             client.fit(GlobalModel(server_model.get_weights(), FedAvg().client_instructions(),
                                    describe_model(server_model)))
-        self.assertEqual(len(client.evaluation_data_federated_model), 0)
+        self.assertIsNone(client.weights)  # it did not even load the weights of the server
 
 
 class TestDifferentSettings(unittest.TestCase):

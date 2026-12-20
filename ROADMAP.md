@@ -29,9 +29,8 @@ Ideas without a version are in the [backlog](#backlog).
 **Library**
 - [ ] Simpler interface for writing a custom aggregation algorithm
 - [ ] Logging configured by the application, not by the library
-- [ ] Client profiling in its own module, with the mode chosen from the server
-- [ ] Training time of the clients measured without the evaluation on the test data
-- [ ] Clearer client code: separate the evaluation of the global model from that of the locally trained one
+- [ ] `foedus-results combine`: total time and costs of both runs in `config.json`, not only those of the second one
+- [ ] Client tests that use only the public methods, so that the internal code can change freely
 
 **Performance**
 - [ ] Limit the CPU threads of each client, to run many clients in parallel on one machine
@@ -68,4 +67,8 @@ Ideas without a version are in the [backlog](#backlog).
 ## Backlog
 
 - [ ] Documentation website
+- [ ] Parameters and operations (FLOPs) of the model, and comparison of the time and bytes that runs need to reach an
+      accuracy
 - [ ] Tasks other than classification, such as regression
+- [ ] To be evaluated: a separate class for each type of local update, to simplify the client and make algorithms with
+      client-side logic, such as FedProx and SCAFFOLD, easier to add

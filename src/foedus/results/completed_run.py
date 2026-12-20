@@ -13,10 +13,12 @@ class ClientResult:
     loss: np.ndarray
     confusion_matrix: np.ndarray  # of the final model; each row (true class) is normalized, or zero without samples
     settings: dict  # how the client trains and the size of its data
-    training_time_s: float = 0.0
-    bytes_sent: int | None = None  # by the server to the client; None if the transport does not count them
-    bytes_received: int | None = None
-    profiling: dict | None = None  # only with the profiling of the clients
+    costs: dict[str, np.ndarray] = field(default_factory=dict)  # ROUND_COSTS, one value per round: NaN if unknown
+    # whole run, final model and report included: by the server to the client, and from it
+    bytes_to_client: int | None = None
+    bytes_from_client: int | None = None
+    peak_memory_mb: float | None = None  # only for a client with a process of its own
+    training_data_bytes: int | None = None  # without a federation: what the client would send to train in one place
 
 
 @dataclass
@@ -30,6 +32,9 @@ class CompletedRun:
     transport: str | None = None  # None without a federation
     run_config: dict | None = None  # the RunConfig as plain values, 'name' included, if the run has one
     metadata: dict = field(default_factory=dict)
+    # without a federation the costs are of the whole run, not of the single clients
+    costs: dict[str, np.ndarray] = field(default_factory=dict)  # TIME_COSTS, one value per round
+    peak_memory_mb: float | None = None
 
     def __post_init__(self):
         self.clients = {client_id: self.clients[client_id] for client_id in sorted(self.clients, key=client_sort_key)}
@@ -51,6 +56,12 @@ class CompletedRun:
     def clients_loss(self) -> np.ndarray:
         """Shape (clients, rounds + 1)."""
         return np.array([client.loss for client in self.clients.values()], dtype=float)
+
+    def clients_cost(self, name: str) -> np.ndarray | None:
+        """One of ROUND_COSTS, shape (clients, rounds). None if it was not measured for any client."""
+        unknown = np.full(self.number_rounds, np.nan)
+        values = np.array([client.costs.get(name, unknown) for client in self.clients.values()], dtype=float)
+        return None if np.isnan(values).all() else values
 
     @property
     def accuracy(self) -> np.ndarray:

@@ -78,7 +78,7 @@ clients worse than plain FedAvg, while a simple quality control on each client a
 
 ## Documentation
 
-- [Guide](docs/guide.md): servers, clients, transports, profiling and results
+- [Guide](docs/guide.md): servers, clients, transports, costs and results
 - [Architecture](docs/architecture.md): how foedus works and how to add a transport
 - [Algorithms](docs/algorithms.md): formulas, parameters and papers
 

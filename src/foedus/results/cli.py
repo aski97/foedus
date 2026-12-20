@@ -167,6 +167,10 @@ def combine(first: str, second: str, output: str) -> None:
     for key, rel in [("clients_accuracy", "clients/accuracy.npy"), ("clients_loss", "clients/loss.npy")]:
         if a[key] is not None and b[key] is not None:
             np.save(os.path.join(output, rel), np.concatenate([a[key], b[key][:, 1:]], axis=1))
+    for name, costs in a["clients_costs"].items():  # no initial model here: one value for each round
+        if costs is not None and b["clients_costs"][name] is not None:
+            np.save(os.path.join(output, "clients", f"{name}.npy"),
+                    np.concatenate([costs, b["clients_costs"][name]], axis=1))
 
     if os.path.isfile(os.path.join(second, MODEL)):
         shutil.copy(os.path.join(second, MODEL), output)

@@ -30,10 +30,11 @@ different machines for a deployment; a new communication protocol only needs a n
 2. `transport.connect(number_clients)` waits for the clients and returns one `ClientProxy` per client;
 3. for every round: sends `GlobalModel` to every client with `transport.call_all`, aggregates the `ClientUpdate`s
    in client id order (so the result does not depend on the connection order) and replaces the global model.
-   The first `GlobalModel` also carries the instructions for the clients (profiling and the local update required by
+   The first `GlobalModel` also carries the instructions for the clients (the local update required by
    the aggregation algorithm, `AggregationAlgorithm.client_instructions()`) and a description of the server's model;
    the first `ClientUpdate` carries the settings of the client. Every `ClientUpdate` also carries the accuracy and the
-   loss of the model the client received, so the server can follow the training while it runs;
+   loss of the model the client received, so the server can follow the training while it runs, and the time spent in
+   training and evaluation. The server adds the bytes exchanged and keeps the costs of every round (`costs.py`);
 4. sends `FinalModel`, collects the `ClientReport`s, closes the transport and puts the results together in a
    `CompletedRun`, which is saved, plotted and summarized (`results/`).
 
@@ -43,7 +44,7 @@ different machines for a deployment; a new communication protocol only needs a n
   from it (`LocalUpdate.TRAIN`: local epochs; `GRADIENT`: full gradient, no training; `FEDREP`: personal head, then
   shared base) and returns the update;
 - `finish(FinalModel)`: evaluates the final model and returns every evaluation (accuracy, loss, confusion matrices
-  of every global and locally trained model) and the profiling data.
+  of every global and locally trained model) and, over a network, the memory used.
 
 Before the first request the transport calls `prepare()`, which builds the model, once.
 
@@ -90,7 +91,7 @@ global to the process: parties sharing a process are prepared one at a time (`In
 `foedus/transport/base.py` defines the interfaces:
 
 - `ClientProxy`: `fit(GlobalModel) -> ClientUpdate`, `finish(FinalModel) -> ClientReport`, and the payload bytes
-  exchanged with the client (`bytes_sent`, `bytes_received`; `None` when nothing is transmitted);
+  exchanged with the client (`bytes_to_client`, `bytes_from_client`; `None` if the transport does not count them);
 - `ServerTransport`: `connect(number_clients) -> list[ClientProxy]`, `call_all(clients, call)` (default: concurrent
   calls, one thread per client; the first failure is raised without waiting for the other clients) and `close()`;
   its `name` is stored in the run's `config.json`;
@@ -101,6 +102,7 @@ global to the process: parties sharing a process are prepared one at a time (`In
 ### In process (`in_process.py`)
 `InProcessTransport(clients)` calls the client objects directly, one at a time (they share the TF runtime of the
 process). Requests and replies are copied, so that neither side can modify the other's arrays, as over a network.
+The traffic is the size of the arrays in the messages, which a network would carry.
 
 ### TCP (`tcp.py`)
 `TcpServerTransport(address)` listens and accepts `number_clients` connections; each becomes a `TcpClientProxy` that

@@ -9,6 +9,7 @@ import socket
 import struct
 import time
 
+from ..costs import peak_memory_mb
 from ..messages import ClientReport, ClientUpdate, FinalModel, GlobalModel
 from .codec import PickleCodec
 from .base import ClientProxy, ClientUnavailable, ServerTransport, handle_request
@@ -59,8 +60,8 @@ class TcpClientProxy(ClientProxy):
         self._socket = sock
         self.address = address
         self._codec = codec
-        self.bytes_sent = 0
-        self.bytes_received = 0
+        self.bytes_to_client = 0
+        self.bytes_from_client = 0
 
     def fit(self, request: GlobalModel) -> ClientUpdate:
         return self._call(request, ClientUpdate)
@@ -77,8 +78,8 @@ class TcpClientProxy(ClientProxy):
             raise ClientUnavailable(f"Client {self.address}: {e}") from e
         if reply is None:
             raise ClientUnavailable(f"Client {self.address} closed the connection")
-        self.bytes_sent += len(payload)
-        self.bytes_received += len(reply)
+        self.bytes_to_client += len(payload)
+        self.bytes_from_client += len(reply)
         message = self._codec.decode(reply)
         if not isinstance(message, reply_type):
             raise TypeError(f"Client {self.address} answered {type(message).__name__}, "
@@ -171,8 +172,12 @@ class TcpClientTransport:
                     logger.info("The server closed the connection")
                     return
                 request = self._codec.decode(payload)
-                send_frame(sock, self._codec.encode(handle_request(client, request)))
-                if isinstance(request, FinalModel):
+                reply = handle_request(client, request)
+                is_last = isinstance(request, FinalModel)
+                if is_last:
+                    reply.peak_memory_mb = peak_memory_mb()  # here the client has a process of its own
+                send_frame(sock, self._codec.encode(reply))
+                if is_last:
                     logger.info("Federated learning finished")
                     return
         finally:

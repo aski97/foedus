@@ -52,31 +52,12 @@ class FederatedClient:
         self._rng = None
         self._prepared = False
 
-        # Profiling configuration (modes: 'none', 'light', 'tracemalloc', 'trace')
-        self._profiling_mode = 'none'
-        # If True and profiling is enabled, collect per-epoch timings/memory
-        self._profiling_sample_per_epoch = False
-        # Flag that indicates whether profiling is enabled (set by the instructions of the first global model)
-        self._is_profiling = False
-        # Aggregated profiling info
-        self._training_execution_time = 0
-        self._epoch_times = []           # list of per-epoch elapsed times (if sampling enabled)
-        self._epoch_mem_peak = []        # list of per-epoch mem peaks (if sampling enabled)
-        self._info_profiling = {
-            'train_samples': 0,
-            'test_samples': 0,
-            'training_n_instructions': 0,
-            'max_ram_used': 0,
-            'profiling_mode': self._profiling_mode,
-            'epoch_times': self._epoch_times,
-            'epoch_mem_peak': self._epoch_mem_peak}
         self.weights = None
         self.gradients = None
 
-        self.evaluation_data_federated_model = np.empty((0, 2), dtype=float)
-        self.evaluation_data_training_model = np.empty((0, 2), dtype=float)
-        self.confusion_matrix_federated_model = np.empty((0, self._n_classes, self._n_classes), dtype=float)
-        self.confusion_matrix_training_model = np.empty((0, self._n_classes, self._n_classes), dtype=float)
+        # (accuracy, loss, confusion matrix) of every model received and of every model trained here
+        self._global_evaluations = []
+        self._local_evaluations = []
 
         self._model = None
         self._trainer = None
@@ -179,11 +160,6 @@ class FederatedClient:
     def _train_model(self) -> None:
         """Local update of one round, as requested by the server's aggregation algorithm (LocalUpdate)."""
         self._reset_optimizer_state()
-        # reset per-run epoch info if sampling
-        if self._profiling_sample_per_epoch:
-            self._epoch_times.clear()
-            self._epoch_mem_peak.clear()
-
         self.gradients = None
         if self._local_update == LocalUpdate.GRADIENT:
             self.logger.info("Computing the gradient on all %d local samples (no local training)", len(self.x_train))
@@ -195,14 +171,6 @@ class FederatedClient:
             self._run_epochs(self._model.trainable_variables, self._local_epochs, 'model')
             self.weights = self._model.get_weights()
 
-        # evaluate the locally trained model
-        self._evaluate_model(self._model)
-
-        # attach epoch-level data to info_profiling
-        if self._profiling_sample_per_epoch:
-            self._info_profiling['epoch_times'] = list(self._epoch_times)
-            self._info_profiling['epoch_mem_peak'] = list(self._epoch_mem_peak)
-
     def _run_epochs(self, variables: list, epochs: int, phase: str) -> None:
         """Train `variables` for `epochs` epochs (the other variables are not updated by the optimizer)."""
         if epochs <= 0 or not variables:
@@ -210,7 +178,6 @@ class FederatedClient:
         self.logger.info("Starting training [%s]: epochs=%d batch_size=%d", phase, epochs, self._config.batch_size)
 
         for epoch in range(epochs):
-            epoch_start = time.time() if self._profiling_sample_per_epoch else None
             if self._shuffle_dataset_each_epoch:
                 self.x_train, self.y_train = shuffle_together(self._rng, self.x_train, self.y_train)
                 self.logger.debug("Shuffled training dataset for epoch %d", epoch + 1)
@@ -218,57 +185,36 @@ class FederatedClient:
             accuracy, loss = self._trainer.train_epoch(self.x_train, self.y_train, variables)
             self.logger.info("[%s] Epoch %d result: Loss=%.6f Accuracy=%.6f", phase, epoch + 1, loss, accuracy)
 
-            # per-epoch profiling sample
-            if self._profiling_sample_per_epoch:
-                epoch_time = time.time() - epoch_start if epoch_start is not None else 0.0
-                self._epoch_times.append(epoch_time)
-                try:
-                    import tracemalloc
-                    if tracemalloc.is_tracing():
-                        _, peak = tracemalloc.get_traced_memory()
-                        self._epoch_mem_peak.append(peak)
-                    else:
-                        import resource
-                        used = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-                        self._epoch_mem_peak.append(used)
-                except Exception:
-                    self._epoch_mem_peak.append(0)
-                self.logger.debug("Epoch %d profiling: time=%.3fs mem_peak=%d", epoch + 1, epoch_time, self._epoch_mem_peak[-1])
-
-    def _evaluate_model(self, model=None) -> np.ndarray:
+    def _evaluate(self) -> tuple[float, float, np.ndarray]:
         """
-        It evaluates the model on the test data, or on the validation data if the run has a validation fold.
-        :param model: model to evaluate, otherwise it loads it.
-        :return: numpy array of (accuracy, loss)
+        Evaluate the current weights on the test data, or on the validation data if the run has a validation fold.
+        :return: accuracy, loss and confusion matrix
         """
-        is_evaluating_fm = False
+        accuracy, loss, matrix = self._trainer.evaluate(self.x_test, self.y_test)
+        self.logger.info("Evaluation: Loss=%.6f Accuracy=%.6f", loss, accuracy)
+        self.logger.info("Confusion Matrix (Percentage):\n%s", matrix)
+        return accuracy, loss, matrix
 
-        if model is None:
-            model = self._model
-            is_evaluating_fm = True
+    def _evaluate_global_model(self) -> tuple[float, float]:
+        """
+        Evaluate the model received from the server, before the local update changes it.
+        :return: accuracy and loss
+        """
+        self._global_evaluations.append(self._evaluate())
+        return self._global_evaluations[-1][:2]
 
-        # model is always self._model (the federated or the locally trained weights are loaded in it)
-        test_accuracy, test_loss, cm_percentage = self._trainer.evaluate(self.x_test, self.y_test)
-        self.logger.info("Evaluation: Loss=%.6f Accuracy=%.6f", test_loss, test_accuracy)
-        self.logger.info("Confusion Matrix (Percentage):\n%s", cm_percentage)
+    def _evaluate_local_model(self) -> None:
+        """Evaluate the model after the local update."""
+        self._local_evaluations.append(self._evaluate())
 
-        evaluation_data = np.array([[test_accuracy, test_loss]])
-
-        if is_evaluating_fm is True:
-            # It's using federated weights
-            self.evaluation_data_federated_model = np.append(self.evaluation_data_federated_model, evaluation_data,
-                                                             axis=0)
-            self.confusion_matrix_federated_model = np.append(self.confusion_matrix_federated_model, [cm_percentage],
-                                                              axis=0)
-
-        else:
-            # It's using training weights
-            self.evaluation_data_training_model = np.append(self.evaluation_data_training_model, evaluation_data,
-                                                            axis=0)
-            self.confusion_matrix_training_model = np.append(self.confusion_matrix_training_model, [cm_percentage],
-                                                             axis=0)
-
-        return evaluation_data
+    def _stack_evaluations(self, evaluations: list[tuple]) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Arrays for the report.
+        :return: [accuracy, loss], shape (models, 2), and confusion matrices, shape (models, classes, classes)
+        """
+        metrics = np.array([evaluation[:2] for evaluation in evaluations], dtype=float)
+        matrices = np.array([evaluation[2] for evaluation in evaluations], dtype=float)
+        return metrics.reshape(-1, 2), matrices.reshape(-1, self._n_classes, self._n_classes)
 
     def prepare(self) -> None:
         """
@@ -288,95 +234,42 @@ class FederatedClient:
         self._prepared = True
 
     def fit(self, request: GlobalModel) -> ClientUpdate:
-        """One round: evaluate the received global model, then run the local update starting from it."""
+        """
+        One round: evaluate the received global model, run the local update starting from it and evaluate the result.
+        """
         self.prepare()
         first_round = request.instructions is not None
         if first_round:
             if request.architecture is not None:
                 check_same_model(describe_model(self._model), request.architecture, self.id)
-            self._follow(request.instructions)
+            self._set_local_update(request.instructions)
         self._update_weights(request.weights)
-        accuracy, loss = self._evaluate_model()[0]
-        self._train_round()
+        # perf_counter: unlike time(), it does not jump when the device synchronizes its clock
+        start = time.perf_counter()
+        accuracy, loss = self._evaluate_global_model()
+        training_start = time.perf_counter()
+        self._train_model()
+        training_end = time.perf_counter()
+        self._evaluate_local_model()
+        training_time = training_end - training_start
+        evaluation_time = time.perf_counter() - start - training_time
+        self.logger.info("Round completed (training %.3fs, evaluation %.3fs)", training_time, evaluation_time)
         return ClientUpdate(client_id=self.id, weights=self.weights, gradients=self.gradients,
                             n_training_samples=len(self.y_train),
-                            evaluation=(float(accuracy), float(loss)),
-                            settings=self._settings() if first_round else None)
+                            evaluation=(accuracy, loss),
+                            settings=self._settings() if first_round else None,
+                            training_time_s=training_time, evaluation_time_s=evaluation_time)
 
     def finish(self, request: FinalModel) -> ClientReport:
         """End of the federated learning: evaluate the final model and report every evaluation."""
         self.prepare()
         self._update_weights(request.weights)
-        self._evaluate_model()
-        info_profiling = None
-        if self._is_profiling:
-            info_profiling = {**self._info_profiling, 'train_samples': len(self.y_train),
-                              'test_samples': len(self.y_test)}
-        return ClientReport(client_id=self.id,
-                            evaluation_federated=self.evaluation_data_federated_model,
-                            evaluation_training=self.evaluation_data_training_model,
-                            cm_federated=self.confusion_matrix_federated_model,
-                            cm_training=self.confusion_matrix_training_model,
-                            training_execution_time=self._training_execution_time,
-                            info_profiling=info_profiling)
-
-    def _follow(self, instructions: dict) -> None:
-        """Instructions sent by the server with the first global model: profiling and the algorithm's local update."""
-        self._is_profiling = instructions.get('profiling', False)
-        # accept explicit profiling mode: 'none'|'light'|'tracemalloc'|'trace'
-        self._profiling_mode = instructions.get('profiling_mode', 'trace' if self._is_profiling else 'none')
-        # per-epoch sampling
-        self._profiling_sample_per_epoch = instructions.get('profiling_sample_per_epoch', False)
-        self._info_profiling['profiling_mode'] = self._profiling_mode
-        self.logger.info("Profiling enabled: %s mode=%s sample_per_epoch=%s", self._is_profiling,
-                         self._profiling_mode, self._profiling_sample_per_epoch)
-        self._set_local_update(instructions)
-
-    def _train_round(self) -> None:
-        """Local update of one round (with the configured profiling), timed in training_execution_time."""
-        start_time = time.time()
-
-        # train model with new weights — choose profiling strategy
-        if self._is_profiling and self._profiling_mode == 'trace':
-            import trace
-            self.logger.info("Running detailed instruction trace for profiling (trace.Trace)")
-            tracer = trace.Trace(count=True, trace=False, timing=True)
-            tracer.runfunc(self._train_model)
-            stats = tracer.results()
-            try:
-                n_instructions = sum(stats.counts.values())
-            except Exception:
-                n_instructions = 0
-            self._info_profiling['training_n_instructions'] += int(n_instructions)
-            self.logger.info("Trace profiling: instructions=%d", n_instructions)
-
-        elif self._is_profiling and self._profiling_mode == 'tracemalloc':
-            import tracemalloc
-            self.logger.info("Starting tracemalloc profiling")
-            tracemalloc.start()
-            self._train_model()
-            current, peak = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
-            self._info_profiling['max_ram_used'] = max(self._info_profiling.get('max_ram_used', 0), peak)
-            self.logger.info("Tracemalloc peak memory: %d bytes", peak)
-
-        else:
-            # 'light' or 'none' fallback
-            if self._is_profiling and self._profiling_mode == 'light':
-                import resource
-                self.logger.info("Running light profiling (time + resource usage)")
-                # run training but _train_model collects epoch times if configured
-                self._train_model()
-                used_memory = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-                self._info_profiling['max_ram_used'] = max(self._info_profiling.get('max_ram_used', 0), used_memory)
-                self.logger.info("Light profiling: max_ram=%d", used_memory)
-            else:
-                # no profiling
-                self._train_model()
-
-        execution_time = time.time() - start_time
-        self._training_execution_time += execution_time
-        self.logger.info("Training finished for this round (elapsed=%.3fs)", execution_time)
+        self._evaluate_global_model()
+        global_evaluations, global_matrices = self._stack_evaluations(self._global_evaluations)
+        local_evaluations, local_matrices = self._stack_evaluations(self._local_evaluations)
+        return ClientReport(client_id=self.id, global_evaluations=global_evaluations,
+                            local_evaluations=local_evaluations, global_confusion_matrices=global_matrices,
+                            local_confusion_matrices=local_matrices)
 
     def _settings(self) -> dict:
         """How this client trains, stored by the server in the run config.json."""

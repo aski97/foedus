@@ -1,5 +1,7 @@
 """Small clients, servers (random data, tiny models) and results shared by the tests."""
 import os
+import time
+from unittest import mock
 
 os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '3')
 
@@ -8,6 +10,7 @@ from tensorflow import keras
 
 from foedus import FederatedClient, FederatedServer, TrainingConfig
 from foedus.results.completed_run import ClientResult, CompletedRun
+from foedus.training import ModelTrainer
 
 
 def tiny_data(seed=0):
@@ -47,6 +50,17 @@ def prepared_client(instructions=None, **kwargs):
     if instructions:
         client._set_local_update(instructions)
     return client
+
+
+def slow_evaluations(seconds):
+    """Context in which every evaluation of a model lasts at least `seconds`, to tell it apart from the training."""
+    evaluate = ModelTrainer.evaluate
+
+    def slow(*args):
+        time.sleep(seconds)
+        return evaluate(*args)
+
+    return mock.patch.object(ModelTrainer, 'evaluate', slow)
 
 
 def tiny_server(number_clients, number_rounds):

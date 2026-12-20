@@ -13,7 +13,7 @@ How to write a server and its clients, run them and read the results. For a comp
 * [Centralized baseline](#centralized-baseline)
 * [Reproducible runs](#reproducible-runs)
 * [Results](#results)
-* [Profiling](#profiling)
+* [Costs](#costs)
 * [Limits](#limits)
 
 ## Installation
@@ -96,7 +96,6 @@ Optional settings, to call before `run`:
 | `set_aggregation_algorithm(algorithm)` | [Aggregation algorithm](algorithms.md) (default: FedAvg) |
 | `load_initial_weights(path)` | Start from a saved model |
 | `enable_evaluations_plots(value)` | Save the plots of the run (default: enabled) |
-| `enable_clients_profiling(value)` | Measure the cost of the clients (default: disabled) |
 | `set_results_dir(path)` | Where the runs are saved (default: `results/` next to the program) |
 | `set_run_tag(tag)` | Suffix of the run's folder |
 | `set_run_metadata(**metadata)` | Extra information saved with the run |
@@ -241,10 +240,10 @@ id is random, so that runs executed in parallel are never mixed up. The name is 
 
 | File | Content |
 |---|---|
-| `config.json` | run configuration (as requested), algorithm, client settings, transport, timing, versions and summary |
+| `config.json` | run configuration (as requested), algorithm, client settings, transport, timing, total [costs](#costs), versions and summary |
 | `model.json` | layers and parameters of the model |
 | `accuracy.npy`, `loss.npy` | mean over the clients, one value per round (round 0 is the initial model) |
-| `clients/` | the same values for every client |
+| `clients/` | the same values for every client, and its [costs](#costs) |
 | `confusion_matrix.npy` | final confusion matrix |
 | `plots/` | plots, if enabled |
 
@@ -260,19 +259,43 @@ uv run foedus-results promote experiments/emnist latest [--name N] # run -> benc
 uv run foedus-results combine <first_run> <resumed_run> <output>   # join two parts of a training
 ```
 
-## Profiling
+## Costs
 
-With `server.enable_clients_profiling(True)` every client reports:
+Every run saves what it costs, for every client and round, in `clients/`:
 
-| Value | Meaning |
+| File | Meaning |
 |---|---|
-| `training_n_instructions` | instructions executed by the training |
-| `training_execution_time` | total training time |
-| `max_ram_used` | maximum memory used |
-| `train_samples`, `test_samples` | size of the data |
+| `training_time_s.npy` | time of the local update |
+| `evaluation_time_s.npy` | time of the evaluations of the received model and of the locally trained one |
+| `bytes_to_client.npy`, `bytes_from_client.npy` | bytes sent to the client and received from it |
 
-Counting the instructions slows the training down. Over TCP, the bytes exchanged with every client are always saved in
-`config.json`.
+Each file has one row per client, in the order of `config.json`, and one column per round. `config.json` contains the
+totals of every client; its bytes also include the final model and the last report.
+
+- The first round is slower, because TensorFlow compiles the model: compare the clients on the following ones.
+- In a simulation the bytes are the size of the arrays, without what a network adds. The times depend on the machine,
+  not on the devices that are simulated.
+- `peak_memory_mb`, in `config.json`, is the maximum memory of the whole process of the client, TensorFlow included.
+  In a federation it is available only over TCP, with one process per client: in a simulation the clients share the same
+  process.
+- A measure that is missing or not valid is left out, or `NaN` in the files. It never stops the training.
+
+A [centralized](#centralized-baseline) run has no clients that train, so the two files of the times are in the main
+folder, with one value per round, and the totals and `peak_memory_mb` are under `costs` in `config.json`. For every
+client, `training_data_bytes` is the size of the data it would have to send to train in one place: it counts the arrays
+given to the training, which can be larger or smaller than the original files.
+
+To compare the two:
+
+```python
+centralized = np.load(f"{centralized_run}/training_time_s.npy").sum()
+federated = np.load(f"{federated_run}/clients/training_time_s.npy")  # (clients, rounds)
+federated.max(axis=0).sum()  # on real devices the clients train together: each round lasts as long as the slowest
+federated.sum()              # computation of all the clients
+```
+
+To find out which operations are slow, use a dedicated tool such as the
+[TensorFlow profiler](https://www.tensorflow.org/guide/profiler).
 
 ## Limits
 

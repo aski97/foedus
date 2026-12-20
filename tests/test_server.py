@@ -14,6 +14,7 @@ import numpy as np
 from foedus import ClientReport, ClientUpdate, FederatedServer, FinalModel, GlobalModel
 from foedus.aggregation import AggregationAlgorithm, FedAvg, FedAvgMomentum
 from foedus.compatibility import describe_model
+from foedus.results.store import load_result
 from foedus.transport import ClientProxy, ClientUnavailable, ServerTransport
 from tests.clients import tiny_config, tiny_model, tiny_server
 
@@ -21,33 +22,38 @@ from tests.clients import tiny_config, tiny_model, tiny_server
 class ScriptedClient(ClientProxy):
     """Answers every global model with the model shifted by `delta`; records the requests it receives."""
 
-    def __init__(self, client_id, n_samples=10, delta=0.0, fail_at_round=None, training=None, profiling=None):
+    def __init__(self, client_id, n_samples=10, delta=0.0, fail_at_round=None, training=None, times=(0.5, 0.25),
+                 peak_memory_mb=None):
         self.client_id, self.n_samples, self.delta, self.fail_at_round = client_id, n_samples, delta, fail_at_round
         self.training = training or {}  # TrainingConfig.settings()
-        self.profiling = profiling
+        self.times = times  # training and evaluation, in seconds
+        self.peak_memory_mb = peak_memory_mb
         self.requests = []
-        self.bytes_sent, self.bytes_received = 100 * client_id, 10 * client_id
+        self.bytes_to_client, self.bytes_from_client = 0, None  # this transport does not count what it receives
 
     def fit(self, request):
         self.requests.append(request)
+        self.bytes_to_client += 100 * int(self.client_id)
         if self.fail_at_round == len(self.requests):
             raise ClientUnavailable(f"client {self.client_id} disconnected")
         return ClientUpdate(self.client_id, [w + self.delta for w in request.weights], None, self.n_samples,
-                            evaluation=(0.5, 1.0), settings={'local_epochs': 1, 'training': self.training})
+                            evaluation=(0.5, 1.0), settings={'local_epochs': 1, 'training': self.training},
+                            training_time_s=self.times[0], evaluation_time_s=self.times[1])
 
     def finish(self, request):
         self.requests.append(request)
+        self.bytes_to_client += 1
         rounds = len(self.requests) - 1
         accuracy = np.linspace(0.1, 0.9, rounds + 1) + self.client_id / 100  # distinct per client and round
         confusion_matrices = np.zeros((rounds + 1, 3, 3))
         confusion_matrices[:-1, :, 0] = 1  # every model but the final one always predicts the first class
         confusion_matrices[-1] = np.eye(3)
         return ClientReport(client_id=self.client_id,
-                            evaluation_federated=np.stack([accuracy, 1 - accuracy], axis=1),
-                            evaluation_training=np.zeros((rounds, 2)),
-                            cm_federated=confusion_matrices,
-                            cm_training=np.tile(np.eye(3), (rounds, 1, 1)),
-                            training_execution_time=0.5, info_profiling=self.profiling)
+                            global_evaluations=np.stack([accuracy, 1 - accuracy], axis=1),
+                            local_evaluations=np.zeros((rounds, 2)),
+                            global_confusion_matrices=confusion_matrices,
+                            local_confusion_matrices=np.tile(np.eye(3), (rounds, 1, 1)),
+                            peak_memory_mb=self.peak_memory_mb)
 
 
 class ScriptedTransport(ServerTransport):
@@ -97,14 +103,14 @@ class TestFederatedServer(unittest.TestCase):
         rounds = 3
         clients = [ScriptedClient(1, n_samples=10, delta=1.0), ScriptedClient(2, n_samples=30, delta=-1.0)]
         server = self.make_server(2, rounds)
-        initial = server._initialize_federated_model()
+        initial = server._initialize_global_model()
         server.run(ScriptedTransport(clients))
 
         step = (10 * 1.0 + 30 * -1.0) / 40  # FedAvg: mean of the client updates weighted by their samples
         for client in clients:
             self.assertEqual([type(r) for r in client.requests], [GlobalModel] * rounds + [FinalModel])
             # the instructions and the description of the model travel only with the first model
-            self.assertEqual(client.requests[0].instructions, {'profiling': False, **FedAvg().client_instructions()})
+            self.assertEqual(client.requests[0].instructions, FedAvg().client_instructions())
             self.assertEqual(client.requests[0].architecture, describe_model(tiny_model()))
             self.assertTrue(all(r.instructions is None and r.architecture is None for r in client.requests[1:rounds]))
             # round r starts from the model aggregated after r rounds
@@ -129,31 +135,33 @@ class TestFederatedServer(unittest.TestCase):
                     self.make_server(3, 1).run(transport)
                 self.assertTrue(transport.closed)
 
-    def test_run_folder_contains_reports_transport_and_traffic(self):
+    def test_run_folder_contains_reports_transport_and_costs(self):
         rounds = 2
         server = self.make_server(2, rounds)
         server.set_run_metadata(dataset='tiny')
-        clients = [ScriptedClient(2), ScriptedClient(1)]
+        # wrong measures of a client are ignored: they do not stop the run
+        clients = [ScriptedClient(2), ScriptedClient(1, times=('abc', float('inf')), peak_memory_mb='a lot')]
         path = server.run(ScriptedTransport(clients))
 
         config = json.load(open(os.path.join(path, 'config.json')))
         self.assertEqual(config['transport'], 'scripted')
-        self.assertEqual(config['clients']['1']['bytes_sent'], 100)
-        self.assertEqual(config['clients']['2']['bytes_received'], 20)
+        self.assertEqual(config['clients']['1']['bytes_to_client'], 201)  # whole run, final model included
         self.assertEqual(config['clients']['2']['local_epochs'], 1)
-        self.assertEqual(config['clients']['2']['training_execution_time_s'], 0.5)
+        self.assertEqual(config['clients']['2']['training_time_s'], 1.0)  # total of the rounds
+        self.assertEqual(config['clients']['2']['evaluation_time_s'], 0.5)
+        for not_measured in ('training_time_s', 'evaluation_time_s', 'bytes_from_client', 'peak_memory_mb'):
+            self.assertNotIn(not_measured, config['clients']['1'])
+        costs = load_result(path)['clients_costs']  # rows in client id order, one column per round
+        np.testing.assert_array_equal(costs['training_time_s'], [[np.nan, np.nan], [0.5, 0.5]])
+        np.testing.assert_array_equal(costs['bytes_to_client'], [[100, 100], [200, 200]])
+        self.assertIsNone(costs['bytes_from_client'])
+        self.assertNotIn('costs', config)  # they are of the clients, not of the whole run
         self.assertEqual(config['metadata'], {'dataset': 'tiny'})
         self.assertEqual(len(config['timing']['rounds_s']), rounds)
         accuracies = np.load(os.path.join(path, 'clients', 'accuracy.npy'))
         expected = np.linspace(0.1, 0.9, rounds + 1)
         np.testing.assert_allclose(accuracies, [expected + 0.01, expected + 0.02])  # rows in client id order
         np.testing.assert_array_equal(np.load(os.path.join(path, 'confusion_matrix.npy')), np.eye(3))  # final model
-
-    def test_profiling_of_the_clients_is_plotted(self):
-        server = self.make_server(1, 1)
-        server.enable_evaluations_plots(True)
-        path = server.run(ScriptedTransport([ScriptedClient(1, profiling={'max_ram_used': 2048})]))
-        self.assertIn('profiling_max_ram_used.png', os.listdir(os.path.join(path, 'plots')))
 
     def test_clients_with_different_training_settings_are_reported_after_the_first_round(self):
         clients = [ScriptedClient(1, training=tiny_config().settings()),
@@ -176,6 +184,10 @@ class TestFederatedServer(unittest.TestCase):
             server.run(ScriptedTransport([client]))
         self.assertEqual(client.requests, [])
 
+    def test_run_without_rounds_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "number_rounds must be at least 1: got 0"):
+            FederatedServer(tiny_model, 1, 0)
+
     def test_class_names_default_to_numbers(self):
         server = FederatedServer(tiny_model, 1, 1)
         server.set_results_dir(self.tmp.name)
@@ -196,7 +208,7 @@ class TestFederatedServer(unittest.TestCase):
         rounds = 3
         clients = [ScriptedClient(1, delta=1.0), ScriptedClient(2, delta=1.0)]
         server = self.make_server(2, rounds, FedAvgMomentum(beta=0.9))
-        initial = server._initialize_federated_model()
+        initial = server._initialize_global_model()
         server.run(ScriptedTransport(clients))
         final = clients[0].requests[-1].weights
         momentum_shift = sum(0.9 ** k * (rounds - k) for k in range(rounds))  # sum of m_t with Delta_t = 1

@@ -1,11 +1,12 @@
 import logging
 
-from .completed_run import CompletedRun
+from ..costs import total_cost
+from .completed_run import ClientResult, CompletedRun
 
 
-class ResultsLogger:
+class RunSummary:
     """
-    Logs final evaluation summaries and client profiling data.
+    Writes the summary of a run in the log: final evaluations and costs of the clients.
     """
     def __init__(self, logger: logging.Logger):
         self.logger = logger
@@ -16,19 +17,25 @@ class ResultsLogger:
         self.logger.info("Average loss of the final model: %s", run.loss[-1])
         self.logger.info("Average Confusion Matrix of the final model (Percentage):\n%s", run.confusion_matrix)
 
-    def log_client_profiling(self, run: CompletedRun) -> None:
-        """Logs the training time of each client and, if it was enabled, its profiling."""
-        self.logger.info("--- Client Profiling Data ---")
+    def log_costs(self, run: CompletedRun) -> None:
+        """Logs the total costs of each client, or of the whole run without a federation ("n/a": not measured)."""
+        def text(value: float | None, unit: str) -> str:
+            return "n/a" if value is None else f"{value:.2f} {unit}"
+
+        def megabytes(size: int | None) -> str:
+            return text(None if size is None else size / 1e6, "MB")
+
+        def times_and_memory(source: ClientResult | CompletedRun) -> str:
+            return (f"training {text(total_cost(source.costs['training_time_s']), 's')}, "
+                    f"evaluation {text(total_cost(source.costs['evaluation_time_s']), 's')}, "
+                    f"peak memory {text(source.peak_memory_mb, 'MB')}")
+
+        if run.costs:
+            collected = sum(client.training_data_bytes for client in run.clients.values())
+            self.logger.info("Costs: %s, training data collected from the clients %s", times_and_memory(run),
+                             megabytes(collected))
+            return
+        self.logger.info("--- Costs of the clients ---")
         for client_id, client in run.clients.items():
-            if client.profiling is None:
-                self.logger.info("Client %s execution_time=%s s", client_id, client.training_time_s)
-                continue
-            # the client's input is what the server sent, its output what the server received
-            self.logger.info(
-                "Profiling Client %s -> input_bytes=%s B | output_bytes=%s B | #instructions=%s | "
-                "execution_time=%s s | max_ram_used=%s B | #train_samples=%s | #test_samples=%s",
-                client_id, client.bytes_sent, client.bytes_received,
-                client.profiling.get('training_n_instructions', 0), client.training_time_s,
-                client.profiling.get('max_ram_used', 0), client.profiling.get('train_samples', 0),
-                client.profiling.get('test_samples', 0))
-        self.logger.info("-----------------------------")
+            self.logger.info("Client %s: %s, sent to it %s, received from it %s", client_id, times_and_memory(client),
+                             megabytes(client.bytes_to_client), megabytes(client.bytes_from_client))

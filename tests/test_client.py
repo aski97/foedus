@@ -13,7 +13,7 @@ from tensorflow import keras
 from foedus import FederatedClient, FinalModel, GlobalModel, TrainingConfig
 from foedus.aggregation import FedAvg, FedRep, FedSGD
 from foedus.client import client_seed
-from tests.clients import (prepared_client, tiny_client, tiny_config, tiny_data, tiny_model,
+from tests.clients import (prepared_client, slow_evaluations, tiny_client, tiny_config, tiny_data, tiny_model,
                            tiny_model_without_batchnorm)
 
 
@@ -28,8 +28,8 @@ class TestClientConstruction(unittest.TestCase):
         self.assertFalse(all(np.array_equal(a, b) for a, b in zip(update.weights, initial)))  # it trained
         self.assertEqual((update.settings['local_epochs'], update.settings['training']['batch_size']), (1, 32))
         # 3 classes, taken from the labels; the 10 test samples are classified in both evaluations
-        self.assertEqual(report.cm_federated.shape, (2, 3, 3))
-        accuracy = report.evaluation_federated[:, 0]
+        self.assertEqual(report.global_confusion_matrices.shape, (2, 3, 3))
+        accuracy = report.global_evaluations[:, 0]
         np.testing.assert_allclose(accuracy * 10, np.round(accuracy * 10), atol=1e-5)
 
     def test_clients_sharing_a_config_have_independent_optimizers(self):
@@ -46,6 +46,19 @@ class TestClientConstruction(unittest.TestCase):
             tiny_client(data=(x_train, x_test, y_train.argmax(axis=1), y_test.argmax(axis=1)))
         with self.assertRaisesRegex(ValueError, 'order of the data'):
             tiny_client(data=(x_train, y_train, x_test, y_test))
+
+
+class TestClientCosts(unittest.TestCase):
+
+    def test_training_time_does_not_include_the_evaluations(self):
+        client = tiny_client()
+        weights = tiny_model().get_weights()
+        client.fit(GlobalModel(weights, FedAvg().client_instructions()))  # it also compiles the steps
+        with slow_evaluations(0.5):
+            update = client.fit(GlobalModel(weights))
+        self.assertGreaterEqual(update.evaluation_time_s, 1.0)  # received model and trained model
+        self.assertGreater(update.training_time_s, 0)
+        self.assertLess(update.training_time_s, 0.5)
 
 
 class TestClientLocalUpdate(unittest.TestCase):
@@ -118,7 +131,7 @@ class TestClientLocalUpdate(unittest.TestCase):
         # 10 test samples with batch size 8: batches of 8 and 2 must weigh by their size
         c = prepared_client(model=tiny_model_without_batchnorm)
         expected = float(c._config.loss(c.y_test, c._model(c.x_test, training=False)))
-        accuracy, loss = c._evaluate_model(c._model)[0]
+        accuracy, loss = c._evaluate_global_model()
         self.assertAlmostEqual(loss, expected, places=5)
 
     def test_optimizer_state_reset_restores_the_freshly_created_optimizer(self):

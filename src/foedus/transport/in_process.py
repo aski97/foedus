@@ -1,7 +1,7 @@
 """Transport for clients that live in the server's process: requests are direct method calls."""
 import copy
 
-from ..messages import ClientReport, ClientUpdate, FinalModel, GlobalModel
+from ..messages import ClientReport, ClientUpdate, FinalModel, GlobalModel, arrays_bytes
 from .base import ClientProxy, ServerTransport
 
 
@@ -9,16 +9,25 @@ class InProcessClientProxy(ClientProxy):
     """
     Calls the client directly. Requests and replies are copied, so that neither side can modify the other's
     arrays: as over a network, the client works on its own copy of the global model.
+    Nothing is transmitted: the traffic is the size of the arrays that a network would carry.
     """
 
     def __init__(self, client):
         self.client = client
+        self.bytes_to_client = 0
+        self.bytes_from_client = 0
 
     def fit(self, request: GlobalModel) -> ClientUpdate:
-        return copy.deepcopy(self.client.fit(copy.deepcopy(request)))
+        return self._call(self.client.fit, request)
 
     def finish(self, request: FinalModel) -> ClientReport:
-        return copy.deepcopy(self.client.finish(copy.deepcopy(request)))
+        return self._call(self.client.finish, request)
+
+    def _call(self, method, request):
+        reply = copy.deepcopy(method(copy.deepcopy(request)))
+        self.bytes_to_client += arrays_bytes(request)
+        self.bytes_from_client += arrays_bytes(reply)
+        return reply
 
 
 class InProcessTransport(ServerTransport):

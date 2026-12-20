@@ -22,6 +22,8 @@ First version under the name foedus.
   to choose parameters without looking at the test data.
 - The centralized baseline uses the configuration and the clients of the federation, and is saved like any other run.
 - The server logs the accuracy of the global model during the run.
+- Every run saves its costs: training time, evaluation time and bytes exchanged, for every client and round. The
+  centralized baseline saves its times and the size of the data that the clients would have to send.
 - The server and the clients check at the first round that they are training the same model, and clients with different
   training settings are reported.
 - Experiments: EMNIST, BNCI2014_001, Ultracortex EEG and noisy clients.

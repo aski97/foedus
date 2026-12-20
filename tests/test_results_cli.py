@@ -8,6 +8,8 @@ import unittest
 import numpy as np
 
 from foedus.results.cli import combine, compare, show
+from foedus.results.store import load_result, save_run
+from tests.clients import tiny_client_result, tiny_completed_run
 
 
 def result(name, rounds, clients=2, accuracy=0.5, algorithm='FedAvg'):
@@ -56,6 +58,14 @@ class TestCombine(unittest.TestCase):
             self.assertFalse(os.path.exists(joined))
             combine(runs[0], runs[0], joined)
             self.assertEqual(len(np.load(os.path.join(joined, 'accuracy.npy'))), 3)
+
+    def test_costs_of_the_rounds_are_joined(self):
+        with tempfile.TemporaryDirectory() as folder:
+            clients = [tiny_client_result(costs={'training_time_s': np.array([seconds])}) for seconds in (2.0, 3.0)]
+            runs = [save_run(tiny_completed_run({1: client}), folder) for client in clients]
+            joined = os.path.join(folder, 'joined')
+            combine(*runs, joined)
+            np.testing.assert_array_equal(load_result(joined)['clients_costs']['training_time_s'], [[2.0, 3.0]])
 
 
 class TestShow(unittest.TestCase):

@@ -5,11 +5,13 @@ Storage layout for the results of the runs.
         benchmarks/                       # tracked by git: reference results to beat
             FedAvg_64r_10c/
                 config.json               # how the result was produced + summary
-                accuracy.npy  loss.npy    # federated model, mean over clients, one value per round (round 0 = initial model)
+                accuracy.npy  loss.npy    # global model, mean over clients, one value per round (0 = initial model)
                 confusion_matrix.npy      # mean confusion matrix of the last round
                 model.json                # description of the trained model
                 clients/accuracy.npy      # shape (n_clients, n_rounds + 1)
                 clients/loss.npy
+                clients/training_time_s.npy  ...  # costs (ROUND_COSTS), shape (n_clients, n_rounds)
+                training_time_s.npy  ...  # only centralized runs: costs of the whole run, one value per round
                 plots/*.png               # (optional)
         runs/                             # ignored by git: one folder per execution
             2026-12-08_221530_a3f9c1_FedAvg_2r_3c/ ...
@@ -27,6 +29,7 @@ import subprocess
 
 import numpy as np
 
+from ..costs import ROUND_COSTS, TIME_COSTS, total_cost
 from .completed_run import ClientResult, CompletedRun
 
 logger = logging.getLogger(__name__)
@@ -145,6 +148,11 @@ def save_run(run: CompletedRun, results_dir: str, tag: str | None = None) -> str
     np.save(os.path.join(path, "loss.npy"), loss)
     np.save(os.path.join(path, "clients", "accuracy.npy"), run.clients_accuracy)
     np.save(os.path.join(path, "clients", "loss.npy"), run.clients_loss)
+    for name, costs in run.costs.items():
+        np.save(os.path.join(path, f"{name}.npy"), costs)
+    for name in ROUND_COSTS:
+        if (costs := run.clients_cost(name)) is not None:
+            np.save(os.path.join(path, "clients", f"{name}.npy"), costs)
     np.save(os.path.join(path, "confusion_matrix.npy"), run.confusion_matrix)
 
     config = {
@@ -162,6 +170,8 @@ def save_run(run: CompletedRun, results_dir: str, tag: str | None = None) -> str
         "versions": _versions(),
         "git": _git_info(results_dir),
     }
+    if costs := _total_costs(run):
+        config["costs"] = costs
     with open(os.path.join(path, CONFIG), "w") as f:
         json.dump(config, f, indent=2)
     with open(os.path.join(path, MODEL), "w") as f:
@@ -170,10 +180,19 @@ def save_run(run: CompletedRun, results_dir: str, tag: str | None = None) -> str
     return path
 
 
+def _total_costs(source: ClientResult | CompletedRun) -> dict:
+    """Total times and peak memory of a client or of a run, without those that were not measured."""
+    costs = {name: total_cost(source.costs[name]) for name in TIME_COSTS if name in source.costs}
+    costs["peak_memory_mb"] = source.peak_memory_mb
+    return {name: round(value, 3) for name, value in costs.items() if value is not None}
+
+
 def _describe_client(client: ClientResult) -> dict:
-    info = {**client.settings, "training_execution_time_s": round(float(client.training_time_s), 3)}
-    traffic = {"bytes_sent": client.bytes_sent, "bytes_received": client.bytes_received}
-    return _jsonable({**info, **{key: value for key, value in traffic.items() if value is not None}})
+    """Settings and total costs of a client."""
+    sizes = {"bytes_to_client": client.bytes_to_client, "bytes_from_client": client.bytes_from_client,
+             "training_data_bytes": client.training_data_bytes}
+    return _jsonable({**client.settings, **_total_costs(client),
+                      **{key: value for key, value in sizes.items() if value is not None}})
 
 
 # --------------------------------------------------------------------------- reading
@@ -194,6 +213,8 @@ def load_result(path: str) -> dict:
         "loss": opt("loss.npy"),
         "clients_accuracy": opt("clients", "accuracy.npy"),
         "clients_loss": opt("clients", "loss.npy"),
+        "costs": {name: opt(f"{name}.npy") for name in ROUND_COSTS},
+        "clients_costs": {name: opt("clients", f"{name}.npy") for name in ROUND_COSTS},
         "confusion_matrix": opt("confusion_matrix.npy"),
     }
     if result["accuracy"] is not None and result["loss"] is not None:

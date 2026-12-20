@@ -6,7 +6,7 @@ import sys
 from .completed_run import CompletedRun
 from .plots import PlotGenerator
 from .store import save_run
-from .summary import ResultsLogger
+from .summary import RunSummary
 
 
 class RecordedRun:
@@ -70,17 +70,18 @@ class RecordedRun:
                              f"classes")
 
     def _record(self, clients: dict, algorithm: dict, timing: dict, architecture: dict,
-                transport: str | None = None) -> CompletedRun:
+                **details) -> None:
         """
         Save the results and the plots in the folder of the run (last_run_path), and log the summary.
-        The parameters are the ones of CompletedRun.
+        The parameters are the ones of CompletedRun, also those in `details`.
         """
         classes = len(next(iter(clients.values())).confusion_matrix)
         run = CompletedRun(algorithm=algorithm, clients=clients, timing=timing, architecture=architecture,
-                           class_names=self._class_names or [str(i) for i in range(classes)], transport=transport,
-                           run_config=self._run_config, metadata=self._run_metadata)
+                           class_names=self._class_names or [str(i) for i in range(classes)],
+                           run_config=self._run_config, metadata=self._run_metadata, **details)
         self.last_run_path = save_run(run, self.results_dir, self._run_tag)
-        ResultsLogger(self.logger).log_summary(run)
+        summary = RunSummary(self.logger)
+        summary.log_summary(run)
+        summary.log_costs(run)
         if self._evaluation_plots_enabled:
             PlotGenerator(os.path.join(self.last_run_path, "plots")).plot_all(run)
-        return run
