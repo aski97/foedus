@@ -40,3 +40,5 @@ First version under the name foedus.
 - With a seed, the clients no longer shuffle their data all in the same order: each one derives its own seed.
 - The regularization of the model is included in the training loss.
 - The reported loss is the mean over the samples, not over the batches.
+- `foedus-results combine` saves the total time of both runs, not only of the second one, and refuses runs that are not
+  the continuation of each other and output folders that already exist.

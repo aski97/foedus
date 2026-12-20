@@ -14,16 +14,12 @@ foedus-results: inspect, compare and plot the results of an experiment.
 a folder name in runs/, or 'latest'.
 """
 import argparse
-import json
 import os
-import shutil
 import sys
 from collections import defaultdict
 
-import numpy as np
-
-from .store import (BENCHMARKS, CENTRALIZED, MODEL, RUNS, TEST_DATA, evaluated_on, list_results, load_result,
-                    promote_run, summarize)
+from .store import (BENCHMARKS, CENTRALIZED, RUNS, TEST_DATA, combine_runs, evaluated_on, list_results,
+                    load_result, promote_run)
 
 
 def find_results_dir(path: str) -> str:
@@ -152,40 +148,6 @@ def show(result_dir: str, rounds: list[int] | None, per_client: bool) -> None:
             print(f"  {label}, accuracy {acc[i][rnd]:.4f}, loss = {loss[i][rnd]:.4f}")
 
 
-def combine(first: str, second: str, output: str) -> None:
-    """
-    Combine two runs where the second one was resumed from the final weights of the first
-    (FederatedServer.load_initial_weights). Round 0 of the second run (re-evaluation of the same model) is dropped,
-    so N + M rounds give N + M + 1 points.
-    """
-    a, b = load_result(first), load_result(second)
-    if evaluated_on(a["config"]) != evaluated_on(b["config"]):
-        raise ValueError(f"'{first}' and '{second}' were not evaluated on the same data (test or validation)")
-    os.makedirs(os.path.join(output, "clients"), exist_ok=True)
-    for key, rel in [("accuracy", "accuracy.npy"), ("loss", "loss.npy")]:
-        np.save(os.path.join(output, rel), np.concatenate([a[key], b[key][1:]]))
-    for key, rel in [("clients_accuracy", "clients/accuracy.npy"), ("clients_loss", "clients/loss.npy")]:
-        if a[key] is not None and b[key] is not None:
-            np.save(os.path.join(output, rel), np.concatenate([a[key], b[key][:, 1:]], axis=1))
-    for name, costs in a["clients_costs"].items():  # no initial model here: one value for each round
-        if costs is not None and b["clients_costs"][name] is not None:
-            np.save(os.path.join(output, "clients", f"{name}.npy"),
-                    np.concatenate([costs, b["clients_costs"][name]], axis=1))
-
-    if os.path.isfile(os.path.join(second, MODEL)):
-        shutil.copy(os.path.join(second, MODEL), output)
-    cfg = dict(b["config"])
-    rounds = (a["config"].get("number_rounds") or len(a["accuracy"]) - 1) + \
-             (b["config"].get("number_rounds") or len(b["accuracy"]) - 1)
-    acc = np.load(os.path.join(output, "accuracy.npy"))
-    loss = np.load(os.path.join(output, "loss.npy"))
-    cfg.update(name=os.path.basename(os.path.normpath(output)), number_rounds=rounds,
-               summary=summarize(acc, loss), combined_from=[a["name"], b["name"]])
-    with open(os.path.join(output, "config.json"), "w") as f:
-        json.dump(cfg, f, indent=2)
-    print(f"Combined {a['name']} + {b['name']} -> {output} ({rounds} rounds)")
-
-
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="foedus-results", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -234,7 +196,7 @@ def main(argv: list[str] | None = None) -> None:
         case "show":
             show(args.result, args.rounds, args.clients)
         case "combine":
-            combine(args.first, args.second, args.output)
+            print(f"Combined in {combine_runs(args.first, args.second, args.output)}")
 
 
 if __name__ == "__main__":

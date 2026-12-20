@@ -16,11 +16,13 @@ Storage layout for the results of the runs.
         runs/                             # ignored by git: one folder per execution
             2026-12-08_221530_a3f9c1_FedAvg_2r_3c/ ...
 
-A run becomes a benchmark with ``promote_run`` (or ``foedus-results promote``).
+A run becomes a benchmark with ``promote_run`` (or ``foedus-results promote``); ``combine_runs`` (or
+``foedus-results combine``) joins a run with its continuation.
 """
 import datetime as _dt
 import json
 import logging
+import operator
 import os
 import platform
 import secrets
@@ -253,3 +255,87 @@ def promote_run(run_path: str, name: str | None = None) -> str:
     with open(os.path.join(dest, CONFIG), "w") as f:
         json.dump(cfg, f, indent=2)
     return dest
+
+
+def _sum(a: float, b: float) -> float:
+    return round(a + b, 3)
+
+
+# values in config.json that describe the whole training, with the function that joins those of two runs
+_TIMING_JOINS = {**dict.fromkeys(("total_s", "wait_clients_s", "federated_s"), _sum),
+                 "rounds_s": operator.add}  # lists, one value per round: the rounds of the second run follow
+_CLIENT_JOINS = {
+    **dict.fromkeys(ROUND_COSTS, _sum),
+    "peak_memory_mb": max,
+    # names in the results saved by older versions
+    **dict.fromkeys(("training_execution_time_s", "bytes_sent", "bytes_received"), _sum),
+}
+
+
+def _join(first: dict, second: dict, joins: dict) -> dict:
+    """`second` with the values in `joins` joined to those of `first`, or left out if only one of the two has them."""
+    joined = {name: value for name, value in second.items() if name not in joins}
+    for name, join in joins.items():
+        if first.get(name) is not None and second.get(name) is not None:
+            joined[name] = join(first[name], second[name])
+    return joined
+
+
+def _check_continuation(first: dict, second: dict) -> None:
+    """Raise an error if the second run cannot be the continuation of the first one."""
+    a, b = first["config"], second["config"]
+    names = f"'{first['path']}' and '{second['path']}'"
+    if CENTRALIZED in ((config.get("algorithm") or {}).get("name") for config in (a, b)):
+        raise ValueError(f"{names} cannot be combined: a centralized run cannot be resumed")
+    if evaluated_on(a) != evaluated_on(b):
+        raise ValueError(f"{names} were not evaluated on the same data (test or validation)")
+    clients_a, clients_b = list(a.get("clients") or {}), list(b.get("clients") or {})
+    if not (clients_a and clients_b):  # results saved by older versions do not have the ids
+        clients_a, clients_b = a.get("number_clients"), b.get("number_clients")
+    if clients_a != clients_b:
+        raise ValueError(f"{names} do not have the same clients: {clients_a} and {clients_b}")
+
+
+def combine_runs(first_path: str, second_path: str, output: str) -> str:
+    """
+    Combine two runs of the same clients where the second one was resumed from the final weights of the first
+    (FederatedServer.load_initial_weights). Round 0 of the second run (re-evaluation of the same model) is dropped,
+    so N + M rounds give N + M + 1 points. Times and costs are those of both runs.
+    :param output: new folder of the result
+    :return: the folder of the result
+    """
+    first, second = load_result(first_path), load_result(second_path)
+    _check_continuation(first, second)
+    if os.path.exists(output):  # it could hold another result, and files of that one would be left
+        raise FileExistsError(f"'{output}' already exists: choose another folder")
+    os.makedirs(os.path.join(output, "clients"))
+    accuracy, loss = (np.concatenate([first[key], second[key][1:]]) for key in ("accuracy", "loss"))
+    np.save(os.path.join(output, "accuracy.npy"), accuracy)
+    np.save(os.path.join(output, "loss.npy"), loss)
+    for name in ("accuracy", "loss"):
+        a, b = first[f"clients_{name}"], second[f"clients_{name}"]
+        if a is not None and b is not None:
+            np.save(os.path.join(output, "clients", f"{name}.npy"), np.concatenate([a, b[:, 1:]], axis=1))
+    for name in ROUND_COSTS:  # no initial model here: one value for each round
+        a, b = first["clients_costs"][name], second["clients_costs"][name]
+        if a is not None and b is not None:
+            np.save(os.path.join(output, "clients", f"{name}.npy"), np.concatenate([a, b], axis=1))
+    if second["confusion_matrix"] is not None:  # of the final model
+        np.save(os.path.join(output, "confusion_matrix.npy"), second["confusion_matrix"])
+    if os.path.isfile(os.path.join(second_path, MODEL)):
+        shutil.copy(os.path.join(second_path, MODEL), output)
+
+    a, b = first["config"], second["config"]
+    config = {
+        **b,
+        "name": os.path.basename(os.path.normpath(output)),
+        "number_rounds": len(accuracy) - 1,
+        "clients": {client_id: _join((a.get("clients") or {}).get(client_id, {}), client, _CLIENT_JOINS)
+                    for client_id, client in (b.get("clients") or {}).items()},
+        "summary": summarize(accuracy, loss),
+        "timing": _join(a.get("timing") or {}, b.get("timing") or {}, _TIMING_JOINS),
+        "combined_from": [first["name"], second["name"]],
+    }
+    with open(os.path.join(output, CONFIG), "w") as f:
+        json.dump(config, f, indent=2)
+    return output

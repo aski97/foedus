@@ -29,7 +29,6 @@ Ideas without a version are in the [backlog](#backlog).
 **Library**
 - [ ] Simpler interface for writing a custom aggregation algorithm
 - [ ] Logging configured by the application, not by the library
-- [ ] `foedus-results combine`: total time and costs of both runs in `config.json`, not only those of the second one
 - [ ] Client tests that use only the public methods, so that the internal code can change freely
 
 **Performance**

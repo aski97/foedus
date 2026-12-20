@@ -259,6 +259,10 @@ uv run foedus-results promote experiments/emnist latest [--name N] # run -> benc
 uv run foedus-results combine <first_run> <resumed_run> <output>   # join two parts of a training
 ```
 
+`combine` needs two runs of a federation with the same clients, where the second one started from the final model of the
+first, and writes the result in a new folder. Times and bytes are summed and the peak memory is the larger of the two;
+the values known for only one of the two runs are left out.
+
 ## Costs
 
 Every run saves what it costs, for every client and round, in `clients/`:
