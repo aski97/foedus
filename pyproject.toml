@@ -29,7 +29,10 @@ viz = [  # model diagrams
 foedus-results = "foedus.results.cli:main"
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "pre-commit>=4.7.0",
+    "pytest",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

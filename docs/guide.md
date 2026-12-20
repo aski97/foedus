@@ -25,6 +25,7 @@ uv sync                # core
 uv sync --extra eeg    # + EEG experiments
 uv sync --all-extras   # + EEG experiments and model diagrams
 uv run pytest          # tests
+uv run pre-commit install   # once per clone: checks the end of files at every commit
 ```
 
 With pip: `pip install -r requirements.txt && pip install -e .`. The file is generated from the lock file:

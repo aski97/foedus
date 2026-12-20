@@ -36,7 +36,3 @@ for subj in subjects:
     np.save(os.path.join(save_path, "labels.npy"), y)
 
     print(f"Data saved in: {save_path}")
-
-
-
-
