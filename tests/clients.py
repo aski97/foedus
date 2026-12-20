@@ -1,4 +1,4 @@
-"""Small clients and servers (random data, tiny models) shared by the tests."""
+"""Small clients, servers (random data, tiny models) and results shared by the tests."""
 import os
 
 os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '3')
@@ -7,6 +7,7 @@ import numpy as np
 from tensorflow import keras
 
 from foedus import FederatedClient, FederatedServer, TrainingConfig
+from foedus.results.completed_run import ClientResult, CompletedRun
 
 
 def tiny_data(seed=0):
@@ -51,3 +52,15 @@ def prepared_client(instructions=None, **kwargs):
 def tiny_server(number_clients, number_rounds):
     """Server for tiny_client: same model, 3 classes."""
     return FederatedServer(tiny_model, number_clients, number_rounds, class_names=['a', 'b', 'c'])
+
+
+def tiny_client_result(accuracy=(0.0, 0.5), confusion_matrix=((1, 0), (0, 1)), **values):
+    accuracy = np.array(accuracy)
+    return ClientResult(accuracy=accuracy, loss=1 - accuracy, confusion_matrix=np.array(confusion_matrix),
+                        settings={}, **values)
+
+
+def tiny_completed_run(clients):
+    """:param clients: {client_id: tiny_client_result(...)}"""
+    return CompletedRun(algorithm={'name': 'FedAvg', 'params': {}}, clients=clients, class_names=['a', 'b'],
+                        architecture={}, timing={})

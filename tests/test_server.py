@@ -21,9 +21,10 @@ from tests.clients import tiny_config, tiny_model, tiny_server
 class ScriptedClient(ClientProxy):
     """Answers every global model with the model shifted by `delta`; records the requests it receives."""
 
-    def __init__(self, client_id, n_samples=10, delta=0.0, fail_at_round=None, training=None):
+    def __init__(self, client_id, n_samples=10, delta=0.0, fail_at_round=None, training=None, profiling=None):
         self.client_id, self.n_samples, self.delta, self.fail_at_round = client_id, n_samples, delta, fail_at_round
         self.training = training or {}  # TrainingConfig.settings()
+        self.profiling = profiling
         self.requests = []
         self.bytes_sent, self.bytes_received = 100 * client_id, 10 * client_id
 
@@ -38,12 +39,15 @@ class ScriptedClient(ClientProxy):
         self.requests.append(request)
         rounds = len(self.requests) - 1
         accuracy = np.linspace(0.1, 0.9, rounds + 1) + self.client_id / 100  # distinct per client and round
+        confusion_matrices = np.zeros((rounds + 1, 3, 3))
+        confusion_matrices[:-1, :, 0] = 1  # every model but the final one always predicts the first class
+        confusion_matrices[-1] = np.eye(3)
         return ClientReport(client_id=self.client_id,
                             evaluation_federated=np.stack([accuracy, 1 - accuracy], axis=1),
                             evaluation_training=np.zeros((rounds, 2)),
-                            cm_federated=np.tile(np.eye(3), (rounds + 1, 1, 1)),
+                            cm_federated=confusion_matrices,
                             cm_training=np.tile(np.eye(3), (rounds, 1, 1)),
-                            training_execution_time=0.5)
+                            training_execution_time=0.5, info_profiling=self.profiling)
 
 
 class ScriptedTransport(ServerTransport):
@@ -120,13 +124,15 @@ class TestFederatedServer(unittest.TestCase):
     def test_clients_with_the_same_id_are_an_error(self):
         for ids in ([1, 2, 1], [1, "1", 1]):  # 1 and "1" are different ids with the same position in the order
             with self.subTest(ids=ids):
-                server = self.make_server(3, 1)
+                transport = ScriptedTransport([ScriptedClient(client_id) for client_id in ids])
                 with self.assertRaisesRegex(ValueError, "same id: 1$"):
-                    server.run(ScriptedTransport([ScriptedClient(client_id) for client_id in ids]))
+                    self.make_server(3, 1).run(transport)
+                self.assertTrue(transport.closed)
 
     def test_run_folder_contains_reports_transport_and_traffic(self):
         rounds = 2
         server = self.make_server(2, rounds)
+        server.set_run_metadata(dataset='tiny')
         clients = [ScriptedClient(2), ScriptedClient(1)]
         path = server.run(ScriptedTransport(clients))
 
@@ -135,10 +141,19 @@ class TestFederatedServer(unittest.TestCase):
         self.assertEqual(config['clients']['1']['bytes_sent'], 100)
         self.assertEqual(config['clients']['2']['bytes_received'], 20)
         self.assertEqual(config['clients']['2']['local_epochs'], 1)
+        self.assertEqual(config['clients']['2']['training_execution_time_s'], 0.5)
+        self.assertEqual(config['metadata'], {'dataset': 'tiny'})
         self.assertEqual(len(config['timing']['rounds_s']), rounds)
         accuracies = np.load(os.path.join(path, 'clients', 'accuracy.npy'))
         expected = np.linspace(0.1, 0.9, rounds + 1)
         np.testing.assert_allclose(accuracies, [expected + 0.01, expected + 0.02])  # rows in client id order
+        np.testing.assert_array_equal(np.load(os.path.join(path, 'confusion_matrix.npy')), np.eye(3))  # final model
+
+    def test_profiling_of_the_clients_is_plotted(self):
+        server = self.make_server(1, 1)
+        server.enable_evaluations_plots(True)
+        path = server.run(ScriptedTransport([ScriptedClient(1, profiling={'max_ram_used': 2048})]))
+        self.assertIn('profiling_max_ram_used.png', os.listdir(os.path.join(path, 'plots')))
 
     def test_clients_with_different_training_settings_are_reported_after_the_first_round(self):
         clients = [ScriptedClient(1, training=tiny_config().settings()),
@@ -154,17 +169,18 @@ class TestFederatedServer(unittest.TestCase):
         with self.assertNoLogs('foedus.server', 'WARNING'):
             server.run(ScriptedTransport([ScriptedClient(i, training=tiny_config().settings()) for i in (1, 2)]))
 
+    def test_wrong_number_of_class_names_is_an_error_before_the_training(self):
+        server = FederatedServer(tiny_model, 1, 1, class_names=['a', 'b'])
+        client = ScriptedClient(1)
+        with self.assertRaisesRegex(ValueError, "2 names, but the model has 3 classes"):
+            server.run(ScriptedTransport([client]))
+        self.assertEqual(client.requests, [])
+
     def test_class_names_default_to_numbers(self):
         server = FederatedServer(tiny_model, 1, 1)
         server.set_results_dir(self.tmp.name)
         path = server.run(ScriptedTransport([ScriptedClient(1)]))  # the plots need the names
         self.assertTrue(os.listdir(os.path.join(path, 'plots')))
-
-    def test_duplicate_client_ids_are_rejected(self):
-        transport = ScriptedTransport([ScriptedClient(1), ScriptedClient(1)])
-        with self.assertRaises(ValueError):
-            self.make_server(2, 1).run(transport)
-        self.assertTrue(transport.closed)
 
     def test_unavailable_client_stops_the_run_and_closes_the_transport(self):
         transport = ScriptedTransport([ScriptedClient(1), ScriptedClient(2, fail_at_round=2)])

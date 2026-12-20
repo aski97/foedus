@@ -32,7 +32,6 @@ Ideas without a version are in the [backlog](#backlog).
 - [ ] Client profiling in its own module, with the mode chosen from the server
 - [ ] Training time of the clients measured without the evaluation on the test data
 - [ ] Clearer client code: separate the evaluation of the global model from that of the locally trained one
-- [ ] A single object that describes a completed run, federated or centralized, to save it and plot it
 
 **Performance**
 - [ ] Limit the CPU threads of each client, to run many clients in parallel on one machine

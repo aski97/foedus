@@ -3,9 +3,9 @@ import logging
 import os
 import sys
 
-from .metrics import MetricsCalculator
+from .completed_run import CompletedRun
 from .plots import PlotGenerator
-from .store import RunStore
+from .store import save_run
 from .summary import ResultsLogger
 
 
@@ -17,7 +17,7 @@ class RecordedRun:
         self.number_rounds = number_rounds
         self._class_names = class_names
         self._evaluation_plots_enabled = True
-        # results: <results_dir>/runs/<timestamp>_<configuration or algorithm>_<rounds>r_<clients>c[_tag]/
+        # results: <results_dir>/runs/<timestamp>_<id>_<configuration or algorithm>_<rounds>r_<clients>c[_tag]/
         self._results_dir = None  # default resolved lazily (see results_dir)
         self._run_tag = None
         self._run_metadata = {}
@@ -62,24 +62,25 @@ class RecordedRun:
         """
         self._run_config = {'name': name, **settings}
 
-    def _record(self, reports: list, algorithm: dict, settings: dict, timing: dict, architecture: dict,
-                transport: str | None = None, traffic: dict | None = None, profiling: bool = False) -> str:
+    def _check_class_names(self, model) -> None:
+        """Called before the training: wrong names would be visible only in the plots, at the end of the run."""
+        output_shape = getattr(model, 'output_shape', None)  # unknown for subclassed models
+        if self._class_names and output_shape and len(self._class_names) != output_shape[-1]:
+            raise ValueError(f"class_names has {len(self._class_names)} names, but the model has {output_shape[-1]} "
+                             f"classes")
+
+    def _record(self, clients: dict, algorithm: dict, timing: dict, architecture: dict,
+                transport: str | None = None) -> CompletedRun:
         """
-        Save metrics and plots in the folder of the run (last_run_path), and log the summary.
-        :param reports: the ClientReport of every client
-        :param algorithm: name and parameters, see RunStore
-        :return: folder of the run
+        Save the results and the plots in the folder of the run (last_run_path), and log the summary.
+        The parameters are the ones of CompletedRun.
         """
-        evaluations = {report.client_id: report for report in reports}
-        class_names = self._class_names or [str(i) for i in range(reports[0].cm_federated.shape[-1])]
-        processed = MetricsCalculator(algorithm['name'], self.number_rounds, class_names).process(evaluations)
-        store = RunStore(results_dir=self.results_dir, algorithm=algorithm, number_clients=self.number_clients,
-                         number_rounds=self.number_rounds, tag=self._run_tag, metadata=self._run_metadata,
-                         run_config=self._run_config, architecture=architecture)
-        self.last_run_path = store.save(processed, evaluations, settings, timing=timing, transport=transport,
-                                        traffic=traffic)
-        ResultsLogger(logger=self.logger).log_summary(processed)
+        classes = len(next(iter(clients.values())).confusion_matrix)
+        run = CompletedRun(algorithm=algorithm, clients=clients, timing=timing, architecture=architecture,
+                           class_names=self._class_names or [str(i) for i in range(classes)], transport=transport,
+                           run_config=self._run_config, metadata=self._run_metadata)
+        self.last_run_path = save_run(run, self.results_dir, self._run_tag)
+        ResultsLogger(self.logger).log_summary(run)
         if self._evaluation_plots_enabled:
-            PlotGenerator(algorithm['name'], class_names, self.number_rounds, output_dir=store.plots_dir).plot_all(
-                processed, evaluations, profiling)
-        return self.last_run_path
+            PlotGenerator(os.path.join(self.last_run_path, "plots")).plot_all(run)
+        return run

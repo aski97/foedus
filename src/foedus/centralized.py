@@ -6,7 +6,8 @@ import tensorflow as tf
 from tensorflow import keras
 
 from .compatibility import describe_model
-from .messages import ClientReport, client_sort_key
+from .messages import client_sort_key
+from .results.completed_run import ClientResult
 from .results.recorded_run import RecordedRun
 from .results.store import CENTRALIZED
 from .run_config import RunConfig
@@ -47,6 +48,7 @@ class CentralizedLearning(RecordedRun):
             tf.config.experimental.enable_op_determinism()
         rng = np.random.RandomState(self._config.seed)
         model = self._config.training.create_compiled_model()
+        self._check_class_names(model)
         trainer = ModelTrainer(model, self._config.training)
         x_train, y_train = (np.concatenate([data[i] for data in self._data.values()]) for i in (0, 2))
 
@@ -63,26 +65,24 @@ class CentralizedLearning(RecordedRun):
             self.logger.info("Round %d/%d completed (accuracy %.4f, loss %.4f)", round_index + 1, self.number_rounds,
                              accuracy, loss)
 
-        settings = {client_id: {'n_train_samples': len(data[0]), 'n_test_samples': len(data[1])}
-                    for client_id, data in self._data.items()}
         timing = {'total_s': round(time.time() - start, 2), 'rounds_s': rounds_s}
-        return self._record(self._reports(evaluations), {'name': CENTRALIZED, 'params': {}}, settings, timing,
-                            describe_model(model))
+        self._record(self._client_results(evaluations), {'name': CENTRALIZED, 'params': {}}, timing,
+                     describe_model(model))
+        return self.last_run_path
 
     def _evaluate(self, trainer: ModelTrainer) -> list[tuple]:
         """(accuracy, loss, confusion matrix) of the current model on the test or validation data of every client."""
         return [trainer.evaluate(x_test, y_test) for _, x_test, _, y_test in self._data.values()]
 
-    def _reports(self, evaluations: list) -> list[ClientReport]:
-        """The evaluations of every round in the form used by the clients of a federation, which here do not train."""
-        reports = []
-        for client_id, client_evaluations in zip(self._data, zip(*evaluations)):
-            matrices = np.array([matrix for _, _, matrix in client_evaluations])
-            reports.append(ClientReport(
-                client_id=client_id,
-                evaluation_federated=np.array([(accuracy, loss) for accuracy, loss, _ in client_evaluations]),
-                evaluation_training=np.empty((0, 2)),
-                cm_federated=matrices,
-                cm_training=np.empty((0, *matrices.shape[1:])),
-                training_execution_time=0.0))
-        return reports
+    def _client_results(self, evaluations: list) -> dict[int | str, ClientResult]:
+        """
+        Results of every client from the evaluations of the single model.
+        :param evaluations: the result of _evaluate for every round, initial model included
+        """
+        results = {}
+        for (client_id, data), client_evaluations in zip(self._data.items(), zip(*evaluations)):
+            accuracy, loss, matrices = zip(*client_evaluations)
+            results[client_id] = ClientResult(
+                accuracy=np.array(accuracy), loss=np.array(loss), confusion_matrix=matrices[-1],
+                settings={'n_train_samples': len(data[0]), 'n_test_samples': len(data[1])})
+        return results

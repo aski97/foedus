@@ -85,7 +85,7 @@ server = FederatedServer(build_model, number_clients=5, number_rounds=20)
 |---|---|---|
 | `model` | function that builds the model, the same as the clients | required |
 | `number_clients`, `number_rounds` | size and length of the training | required |
-| `class_names` | names shown in the confusion matrix | class numbers |
+| `class_names` | names shown in the confusion matrix, one per class | class numbers |
 | `save_weights_path` | where to save the final model | not saved |
 
 Optional settings, to call before `run`:
@@ -234,8 +234,9 @@ from its id. The result then does not depend on the transport or on the order of
 
 ## Results
 
-`server.run` returns the folder of the run, `results/runs/<timestamp>_<name>_<rounds>r_<clients>c[_tag]/`. The name is
-the one of the [run configuration](#run-configurations), or the algorithm.
+`server.run` returns the folder of the run, `results/runs/<timestamp>_<id>_<name>_<rounds>r_<clients>c[_tag]/`. The
+id is random, so that runs executed in parallel are never mixed up. The name is the one of the
+[run configuration](#run-configurations), or the algorithm.
 
 | File | Content |
 |---|---|

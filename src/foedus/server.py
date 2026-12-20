@@ -10,8 +10,9 @@ from tensorflow import keras
 
 from .aggregation import AggregationAlgorithm, FedAvg
 from .compatibility import describe_model, different_settings
-from .messages import ClientUpdate, FinalModel, GlobalModel, client_sort_key
-from .transport.base import ServerTransport
+from .messages import ClientReport, ClientUpdate, FinalModel, GlobalModel, client_sort_key
+from .transport.base import ClientProxy, ServerTransport
+from .results.completed_run import ClientResult
 from .results.recorded_run import RecordedRun
 from .results.store import TEST_DATA, describe_algorithm
 from .results.summary import ResultsLogger
@@ -50,6 +51,7 @@ class FederatedServer(RecordedRun):
         t_start = time.time()
         # built before the seeded initialization, so that it does not change the random state that follows it
         model = self._build_model()
+        self._check_class_names(model)
         self.aggregation_algorithm.trainable_arrays = [bool(variable.trainable) for variable in model.weights]
         architecture = describe_model(model)
         if self.weights is None:
@@ -76,7 +78,7 @@ class FederatedServer(RecordedRun):
                 self.save_global_weights(self._save_weights_path)
             final_model = FinalModel(self.weights)
             reports = transport.call_all(clients, lambda client: client.finish(final_model))
-            traffic = {report.client_id: {'bytes_sent': client.bytes_sent, 'bytes_received': client.bytes_received}
+            results = {report.client_id: self._client_result(report, client, settings.get(report.client_id, {}))
                        for client, report in zip(clients, reports)}
         finally:
             transport.close()
@@ -87,11 +89,17 @@ class FederatedServer(RecordedRun):
                   'wait_clients_s': round(t_connected - t_start, 2),
                   'federated_s': round(now - t_connected, 2),
                   'rounds_s': [round(b - a, 2) for a, b in zip(ends, ends[1:])]}
-        self._record(reports, describe_algorithm(self.aggregation_algorithm), settings, timing, architecture,
-                     transport=transport.name, traffic=traffic, profiling=self._clients_profiling_enabled)
-        ResultsLogger(logger=self.logger).log_client_profiling(
-            {report.client_id: report for report in reports}, traffic, self._clients_profiling_enabled)
+        run = self._record(results, describe_algorithm(self.aggregation_algorithm), timing, architecture,
+                           transport=transport.name)
+        ResultsLogger(self.logger).log_client_profiling(run)
         return self.last_run_path
+
+    @staticmethod
+    def _client_result(report: ClientReport, client: ClientProxy, settings: dict) -> ClientResult:
+        return ClientResult(accuracy=report.evaluation_federated[:, 0], loss=report.evaluation_federated[:, 1],
+                            confusion_matrix=report.cm_federated[-1], settings=settings,
+                            training_time_s=report.training_execution_time, bytes_sent=client.bytes_sent,
+                            bytes_received=client.bytes_received, profiling=report.info_profiling)
 
     def _initialize_federated_model(self) -> list:
         """

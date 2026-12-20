@@ -6,13 +6,13 @@ Storage layout for the results of the runs.
             FedAvg_64r_10c/
                 config.json               # how the result was produced + summary
                 accuracy.npy  loss.npy    # federated model, mean over clients, one value per round (round 0 = initial model)
-                confusion_matrix.npy      # mean confusion matrix of the last round (if available)
+                confusion_matrix.npy      # mean confusion matrix of the last round
                 model.json                # description of the trained model
                 clients/accuracy.npy      # shape (n_clients, n_rounds + 1)
                 clients/loss.npy
                 plots/*.png               # (optional)
         runs/                             # ignored by git: one folder per execution
-            2026-12-08_221530_FedAvg_2r_3c/ ...
+            2026-12-08_221530_a3f9c1_FedAvg_2r_3c/ ...
 
 A run becomes a benchmark with ``promote_run`` (or ``foedus-results promote``).
 """
@@ -21,12 +21,13 @@ import json
 import logging
 import os
 import platform
+import secrets
 import shutil
 import subprocess
 
 import numpy as np
 
-from ..messages import client_sort_key
+from .completed_run import ClientResult, CompletedRun
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ _SKIP = object()
 
 
 def describe_algorithm(algorithm) -> dict:
-    """Name and parameters of an aggregation algorithm, as RunStore saves them."""
+    """Name and parameters of an aggregation algorithm, as saved in config.json."""
     params = {}
     for key, value in vars(algorithm).items():
         if key.startswith("_"):
@@ -121,86 +122,58 @@ def _versions() -> dict:
 
 # --------------------------------------------------------------------------- writing
 
-class RunStore:
-    """Creates the folder of a new run and writes its results."""
+def save_run(run: CompletedRun, results_dir: str, tag: str | None = None) -> str:
+    """
+    Write the results of a run in a new folder of <results_dir>/runs.
+    :param tag: suffix of the folder name
+    :return: the folder
+    """
+    results_dir = os.path.abspath(results_dir)
+    created_at = _dt.datetime.now()
+    run_config = run.run_config or {}
+    name = run_config.get("name", run.algorithm["name"])
+    if run_config.get("validation_fold") is not None:
+        name += f"_val{run_config['validation_fold']}"
+    # distinguishes runs that end in the same second; not from `random`, which the seed of the run makes predictable
+    run_id = secrets.token_hex(3)
+    folder = f"{created_at:%Y-%m-%d_%H%M%S}_{run_id}_{result_name(name, run.number_rounds, run.number_clients, tag)}"
+    path = os.path.join(results_dir, RUNS, folder)
+    os.makedirs(os.path.join(path, "clients"))
 
-    def __init__(self, results_dir: str, algorithm: dict, number_clients: int, number_rounds: int,
-                 tag: str | None = None, metadata: dict | None = None, run_config: dict | None = None,
-                 architecture: dict | None = None):
-        """
-        :param algorithm: {'name': ..., 'params': ...} (describe_algorithm)
-        :param run_config: the RunConfig of the run as plain values ('name' included), if it was created from one
-        :param architecture: description of the model (describe_model)
-        """
-        self.results_dir = os.path.abspath(results_dir)
-        self.algorithm = algorithm
-        self.number_clients = number_clients
-        self.number_rounds = number_rounds
-        self.metadata = dict(metadata or {})
-        self.run_config = run_config
-        self.architecture = architecture
-        self.created_at = _dt.datetime.now()
-        name = run_config["name"] if run_config else algorithm["name"]
-        fold = (run_config or {}).get("validation_fold")
-        if fold is not None:
-            name += f"_val{fold}"
-        stamp = self.created_at.strftime("%Y-%m-%d_%H%M%S")
-        self.path = os.path.join(self.results_dir, RUNS,
-                                 f"{stamp}_{result_name(name, number_rounds, number_clients, tag)}")
-        os.makedirs(self.plots_dir, exist_ok=True)
-        os.makedirs(os.path.join(self.path, "clients"), exist_ok=True)
+    accuracy, loss = run.accuracy, run.loss
+    np.save(os.path.join(path, "accuracy.npy"), accuracy)
+    np.save(os.path.join(path, "loss.npy"), loss)
+    np.save(os.path.join(path, "clients", "accuracy.npy"), run.clients_accuracy)
+    np.save(os.path.join(path, "clients", "loss.npy"), run.clients_loss)
+    np.save(os.path.join(path, "confusion_matrix.npy"), run.confusion_matrix)
 
-    @property
-    def plots_dir(self) -> str:
-        return os.path.join(self.path, "plots")
+    config = {
+        "name": folder,
+        "created_at": created_at.isoformat(timespec="seconds"),
+        "run_config": _jsonable(run.run_config),
+        "algorithm": run.algorithm,
+        "number_clients": run.number_clients,
+        "number_rounds": run.number_rounds,
+        "transport": run.transport,
+        "clients": {str(client_id): _describe_client(client) for client_id, client in run.clients.items()},
+        "metadata": _jsonable(run.metadata),
+        "summary": summarize(accuracy, loss),
+        "timing": _jsonable(run.timing),
+        "versions": _versions(),
+        "git": _git_info(results_dir),
+    }
+    with open(os.path.join(path, CONFIG), "w") as f:
+        json.dump(config, f, indent=2)
+    with open(os.path.join(path, MODEL), "w") as f:
+        json.dump(run.architecture, f, indent=2)
+    logger.info("Results saved in %s", path)
+    return path
 
-    def save(self, processed_data: dict, clients_evaluations: dict, settings: dict, timing: dict | None = None,
-             transport: str | None = None, traffic: dict | None = None) -> str:
-        """
-        :param clients_evaluations: {client_id: ClientReport}
-        :param settings: {client_id: how the client trains (ClientUpdate.settings)}
-        :param transport: name of the transport that connected the clients (e.g. 'tcp', 'in_process')
-        :param traffic: {client_id: {'bytes_sent': ..., 'bytes_received': ...}} payload bytes counted by the server
-        """
-        acc, loss = processed_data["accuracy_avg"], processed_data["loss_avg"]
-        np.save(os.path.join(self.path, "accuracy.npy"), acc)
-        np.save(os.path.join(self.path, "loss.npy"), loss)
-        np.save(os.path.join(self.path, "clients", "accuracy.npy"), processed_data["accuracy_per_client"])
-        np.save(os.path.join(self.path, "clients", "loss.npy"), processed_data["loss_per_client"])
-        if processed_data.get("cm_mean") is not None:
-            np.save(os.path.join(self.path, "confusion_matrix.npy"), processed_data["cm_mean"])
 
-        clients = {}
-        for client_id, report in sorted(clients_evaluations.items(), key=lambda kv: client_sort_key(kv[0])):
-            info = dict(settings.get(client_id, {}))
-            info["training_execution_time_s"] = round(float(report.training_execution_time), 3)
-            for key, value in (traffic or {}).get(client_id, {}).items():
-                if value is not None:
-                    info[key] = value
-            clients[str(client_id)] = _jsonable(info)
-
-        config = {
-            "name": os.path.basename(self.path),
-            "created_at": self.created_at.isoformat(timespec="seconds"),
-            "run_config": _jsonable(self.run_config),
-            "algorithm": self.algorithm,
-            "number_clients": self.number_clients,
-            "number_rounds": self.number_rounds,
-            "transport": transport,
-            "clients": clients,
-            "metadata": _jsonable(self.metadata),
-            "summary": summarize(acc, loss),
-            "timing": _jsonable(timing or {}),
-            "versions": _versions(),
-            "git": _git_info(self.results_dir if os.path.isdir(self.results_dir) else os.getcwd()),
-        }
-        with open(os.path.join(self.path, CONFIG), "w") as f:
-            json.dump(config, f, indent=2)
-        if self.architecture is not None:
-            with open(os.path.join(self.path, MODEL), "w") as f:
-                json.dump(self.architecture, f, indent=2)
-        logger.info("Results saved in %s", self.path)
-        return self.path
+def _describe_client(client: ClientResult) -> dict:
+    info = {**client.settings, "training_execution_time_s": round(float(client.training_time_s), 3)}
+    traffic = {"bytes_sent": client.bytes_sent, "bytes_received": client.bytes_received}
+    return _jsonable({**info, **{key: value for key, value in traffic.items() if value is not None}})
 
 
 # --------------------------------------------------------------------------- reading
@@ -239,7 +212,7 @@ def list_results(results_dir: str, kind: str = BENCHMARKS) -> list[dict]:
 
 
 def promote_run(run_path: str, name: str | None = None) -> str:
-    """Copy a run into <results_dir>/benchmarks/<name> (default: name without the timestamp)."""
+    """Copy a run into <results_dir>/benchmarks/<name> (default: name without the timestamp and the id)."""
     run_path = os.path.abspath(run_path)
     results_dir = os.path.dirname(os.path.dirname(run_path))
     cfg = load_result(run_path)["config"]

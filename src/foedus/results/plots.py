@@ -5,6 +5,8 @@ import itertools
 import os
 import logging
 
+from .completed_run import CompletedRun
+
 # Module-level logger
 logger = logging.getLogger(__name__)
 
@@ -14,10 +16,7 @@ class PlotGenerator:
     not shown (a window would block the end of the run): figures are created without pyplot, so no GUI backend
     is involved, also when the server runs in a thread.
     """
-    def __init__(self, aggregation_name: str, classes_name: list[str], num_rounds: int, output_dir: str):
-        self.aggregation_name = aggregation_name
-        self.classes_name = classes_name
-        self.num_rounds = num_rounds
+    def __init__(self, output_dir: str):
         self.output_dir = output_dir
 
     def _finish(self, fig: Figure, name: str):
@@ -27,48 +26,45 @@ class PlotGenerator:
         fig.savefig(path, dpi=120, bbox_inches="tight")
         logger.debug("Saved plot %s", path)
 
-    def plot_all(self, processed_data: dict, raw_evaluations: dict, profiling_enabled: bool):
+    def plot_all(self, run: CompletedRun):
         """Orchestrator method to generate all plots."""
         logger.info("Generating evaluation plots...")
         try:
-            self._plot_metric_per_client('accuracy', raw_evaluations)
-            self._plot_metric_per_client('loss', raw_evaluations)
-            
-            self._plot_average_metric("accuracy", processed_data['accuracy_avg'])
-            self._plot_average_metric("loss", processed_data['loss_avg'])
-            
-            self._plot_confusion_matrix(processed_data['cm_mean'], self.classes_name)
+            self._plot_metric_per_client('accuracy', run)
+            self._plot_metric_per_client('loss', run)
 
-            if profiling_enabled:
+            self._plot_average_metric("accuracy", run.accuracy)
+            self._plot_average_metric("loss", run.loss)
+
+            self._plot_confusion_matrix(run.confusion_matrix, run.class_names)
+
+            if any(client.profiling is not None for client in run.clients.values()):
                 self._plot_profiling_data('training_n_instructions',
                                             "Total instructions during training",
-                                            "# instructions", raw_evaluations)
+                                            "# instructions", run)
                 self._plot_profiling_data('training_execution_time',
                                             "Total training execution time",
-                                            "seconds", raw_evaluations)
+                                            "seconds", run)
                 self._plot_profiling_data('max_ram_used',
                                             "Max memory used during training",
-                                            "GB", raw_evaluations)
-            
+                                            "GB", run)
+
             logger.info("All plots generated.")
-            
+
         except ImportError:
             logger.warning("matplotlib not installed. Skipping plot generation.")
         except Exception as e:
             logger.error("An error occurred during plot generation: %s", e)
 
-    def _plot_metric_per_client(self, metric_type: str, raw_evaluations: dict):
+    def _plot_metric_per_client(self, metric_type: str, run: CompletedRun):
         """Plots a given metric (accuracy/loss) over rounds for each client."""
         fig = Figure()
         ax = fig.subplots()
         fig.suptitle(f'{metric_type.capitalize()} on Test Samples (Per-Client)')
 
-        for key, value in raw_evaluations.items():
-            client_id = key
-            eval_federated = value.evaluation_federated
-            metric_values = [el[0 if metric_type == "accuracy" else 1] for el in eval_federated]
-            round_numbers = list(range(len(eval_federated)))
-            ax.plot(round_numbers, metric_values, label=f'Client {client_id}', marker='o')
+        for client_id, client in run.clients.items():
+            metric_values = client.accuracy if metric_type == "accuracy" else client.loss
+            ax.plot(range(len(metric_values)), metric_values, label=f'Client {client_id}', marker='o')
 
         ax.set_xlabel('Rounds')
         ax.set_ylabel(metric_type.capitalize())
@@ -108,23 +104,22 @@ class PlotGenerator:
         fig.tight_layout()
         self._finish(fig, "confusion_matrix")
 
-    def _plot_profiling_data(self, data_type: str, title: str, y_label: str, raw_evaluations: dict):
+    def _plot_profiling_data(self, data_type: str, title: str, y_label: str, run: CompletedRun):
         """Generates a stem plot for a given profiling metric."""
         clients = []
         data = []
-        
+
         fig = Figure()
         ax = fig.subplots()
         ax.set_title(title)
-        
-        for key, value in raw_evaluations.items():
-            client_id = key
+
+        for client_id, client in run.clients.items():
             clients.append(f"C{client_id}")
 
             if data_type == "training_execution_time":
-                val = value.training_execution_time
+                val = client.training_time_s
             else:
-                val = (value.info_profiling or {}).get(data_type, 0)
+                val = (client.profiling or {}).get(data_type, 0)
 
             if data_type == "max_ram_used":
                 val = val / (1024.0 * 1024.0)  # convert from KB to GB

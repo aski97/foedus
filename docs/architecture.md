@@ -34,7 +34,8 @@ different machines for a deployment; a new communication protocol only needs a n
    the aggregation algorithm, `AggregationAlgorithm.client_instructions()`) and a description of the server's model;
    the first `ClientUpdate` carries the settings of the client. Every `ClientUpdate` also carries the accuracy and the
    loss of the model the client received, so the server can follow the training while it runs;
-4. sends `FinalModel`, collects the `ClientReport`s, closes the transport and saves the run (`results/`).
+4. sends `FinalModel`, collects the `ClientReport`s, closes the transport and puts the results together in a
+   `CompletedRun`, which is saved, plotted and summarized (`results/`).
 
 `FederatedClient` answers:
 
@@ -68,7 +69,8 @@ and the transport, so the same configuration works in a simulation and over a ne
 comparison fair, it uses the same code as the federation for:
 
 - training and evaluating the model: `ModelTrainer` (`training.py`), also used by `FederatedClient`;
-- computing and saving the results: `RecordedRun` (`results/recorded_run.py`), the base class of `FederatedServer` too.
+- computing and saving the results: `RecordedRun` (`results/recorded_run.py`), the base class of `FederatedServer` too,
+  which saves a `CompletedRun` (`results/completed_run.py`) whatever the kind of run.
 
 ## Reproducibility
 

@@ -2,27 +2,21 @@
 import os
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
-import numpy as np
 from matplotlib import pyplot as plt
 
 from foedus.results.plots import PlotGenerator
+from tests.clients import tiny_client_result, tiny_completed_run
 
 
 class TestPlotGenerator(unittest.TestCase):
 
     def test_every_plot_is_saved_without_opening_windows(self):
-        rounds = 2
-        evaluations = {c: SimpleNamespace(evaluation_federated=np.random.rand(rounds + 1, 2),
-                                          training_execution_time=1.0 + c,
-                                          info_profiling={'training_n_instructions': 10, 'max_ram_used': 2048})
-                       for c in (1, 2)}
-        processed = {'accuracy_avg': np.random.rand(rounds + 1), 'loss_avg': np.random.rand(rounds + 1),
-                     'cm_mean': np.eye(2)}
+        profiling = {'training_n_instructions': 10, 'max_ram_used': 2048}
+        run = tiny_completed_run({c: tiny_client_result(training_time_s=1.0 + c, profiling=profiling) for c in (1, 2)})
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(plt, 'show') as show:
-            PlotGenerator('FedAvg', ['a', 'b'], rounds, output_dir=tmp).plot_all(processed, evaluations, True)
+            PlotGenerator(tmp).plot_all(run)
             saved = sorted(os.listdir(tmp))
         self.assertEqual(saved, sorted(f"{name}.png" for name in (
             'accuracy_per_client', 'loss_per_client', 'accuracy_average', 'loss_average', 'confusion_matrix',

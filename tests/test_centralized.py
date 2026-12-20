@@ -77,6 +77,18 @@ class TestCentralizedLearning(unittest.TestCase):
         self.assertNotIn('algorithm', config['run_config'])  # no aggregation took place
         self.assertTrue(os.listdir(os.path.join(path, 'plots')))
 
+    def test_confusion_matrix_is_the_one_of_the_final_model(self):
+        x_train, x_test, y_train, y_test = tiny_data(0)
+        result = self.run_and_load(CentralizedLearning(replace(CONFIG, number_clients=1),
+                                                       {0: (x_train, x_test, y_train, y_test)}))
+        correct = np.diag(result['confusion_matrix']) @ y_test.mean(axis=0)  # rows normalized by class
+        self.assertAlmostEqual(correct, result['accuracy'][-1], delta=0.01)  # the matrix is rounded
+        self.assertNotAlmostEqual(result['accuracy'][0], result['accuracy'][-1], delta=0.02)
+
+    def test_wrong_number_of_class_names_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "2 names, but the model has 3 classes"):
+            CentralizedLearning(CONFIG, unequal_data(), class_names=['a', 'b']).run()
+
     def test_missing_clients_are_reported(self):
         with self.assertRaisesRegex(ValueError, "2 clients, the data 1"):
             CentralizedLearning(CONFIG, {0: tiny_data(0)})
