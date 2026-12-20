@@ -69,9 +69,9 @@ class RecordingAlgorithm(AggregationAlgorithm):
     def __init__(self):
         self.orders = []
 
-    def aggregate_weights(self, clients_weights, federated_model):
-        self.orders.append(list(clients_weights))
-        return FedAvg().aggregate_weights(clients_weights, federated_model)
+    def aggregate_weights(self, updates, global_weights):
+        self.orders.append([update.client_id for update in updates])
+        return FedAvg().aggregate_weights(updates, global_weights)
 
 
 class TestFederatedServer(unittest.TestCase):
@@ -116,6 +116,13 @@ class TestFederatedServer(unittest.TestCase):
         server = self.make_server(3, 2, algorithm)
         server.run(ScriptedTransport([ScriptedClient(3), ScriptedClient(1), ScriptedClient(2)]))
         self.assertEqual(algorithm.orders, [[1, 2, 3], [1, 2, 3]])
+
+    def test_clients_with_the_same_id_are_an_error(self):
+        for ids in ([1, 2, 1], [1, "1", 1]):  # 1 and "1" are different ids with the same position in the order
+            with self.subTest(ids=ids):
+                server = self.make_server(3, 1)
+                with self.assertRaisesRegex(ValueError, "same id: 1$"):
+                    server.run(ScriptedTransport([ScriptedClient(client_id) for client_id in ids]))
 
     def test_run_folder_contains_reports_transport_and_traffic(self):
         rounds = 2

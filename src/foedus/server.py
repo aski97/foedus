@@ -129,13 +129,13 @@ class FederatedServer(RecordedRun):
 
     def _aggregate(self, updates: list[ClientUpdate]) -> None:
         """New global model from the clients' updates (always in client id order: the result is reproducible)."""
-        by_client = {}
-        for update in sorted(updates, key=lambda u: client_sort_key(u.client_id)):
-            if update.client_id in by_client:
+        updates = sorted(updates, key=lambda update: client_sort_key(update.client_id))
+        client_ids = set()
+        for update in updates:
+            if update.client_id in client_ids:
                 raise ValueError(f"Two clients have the same id: {update.client_id}")
-            by_client[update.client_id] = {'weights': update.weights, 'gradients': update.gradients,
-                                            'n_training_samples': update.n_training_samples}
-        self.weights = list(self.aggregation_algorithm.aggregate_weights(by_client, self.weights))
+            client_ids.add(update.client_id)
+        self.weights = list(self.aggregation_algorithm.aggregate_weights(updates, self.weights))
 
     def enable_clients_profiling(self, value: bool) -> None:
         """

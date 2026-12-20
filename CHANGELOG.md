@@ -29,6 +29,7 @@ First version under the name foedus.
 ### Changed
 - The project is a Python package, `foedus`, managed with uv.
 - Local training and evaluation are about 3 to 6 times faster.
+- Aggregation algorithms receive the list of `ClientUpdate` sent by the clients, instead of a dictionary.
 
 ### Fixed
 - FedSGD, FedAvgMomentum, FedAdagrad, FedAdam, FedYogi and FedRep now follow the original papers.

@@ -4,6 +4,8 @@ This repository provides a Python implementation of several server-side aggregat
 
 All algorithms are implemented as classes inheriting from the abstract base class `AggregationAlgorithm` and are designed to be used in a modular fashion.
 
+An algorithm implements `aggregate_weights(updates, global_weights)`, which returns the new global model. `updates` is a list with one `ClientUpdate` per client, in client id order, with its `weights`, `gradients` (only if the algorithm requests them) and `n_training_samples`; `global_weights` is the current global model.
+
 ## Core Concepts: Aggregation
 
 Most algorithms operate on a set of client models (or "weights") provided after local training. We define two key terms:

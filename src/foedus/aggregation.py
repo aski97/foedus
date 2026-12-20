@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 
 import numpy as np
 
-from .messages import LocalUpdate
+from .messages import ClientUpdate, LocalUpdate
 
 logger = logging.getLogger(__name__)
 
@@ -13,9 +13,6 @@ class AggregationAlgorithm(ABC):
     """
     Abstract base class for federated aggregation algorithms.
     Defines the strategy for aggregation.
-
-    NOTE: All algorithms operate layer-wise and return a list[numpy.ndarray]
-    compatible with Keras `Model.get_weights()` / `set_weights()`.
     """
 
     # One bool per array of model.get_weights(): False for non-trainable arrays (e.g. BatchNormalization moving
@@ -23,79 +20,30 @@ class AggregationAlgorithm(ABC):
     trainable_arrays: list[bool] | None = None
 
     @staticmethod
-    def _to_layer_list(obj):
-        """
-        Normalize federated model / client layer containers to a list of numpy arrays.
-        Accepts:
-         - list/tuple of ndarray-like
-         - numpy.ndarray with dtype=object (as used in some places)
-        Returns: list[numpy.ndarray]; None entries (layers without a value) are kept as None.
-        """
-        if obj is None:
-            return None
-
-        if isinstance(obj, np.ndarray):
-            # common pattern: np.array(list_of_ndarrays, dtype='object')
-            try:
-                # If it's an object-dtype array containing arrays, extract them
-                if obj.dtype == np.object_:
-                    return [None if x is None else np.array(x) for x in obj.tolist()]
-                # otherwise it's a regular numeric ndarray -> treat as single-layer
-                return [obj.copy()]
-            except Exception:
-                return [np.array(x) for x in obj]
-        elif isinstance(obj, (list, tuple)):
-            return [None if x is None else np.array(x) for x in obj]
-        else:
-            # single array-like
-            return [np.array(obj)]
-
-    @staticmethod
-    def stack_clients_weights(clients_weights: dict) -> list:
-        """For every layer, the client values stacked on a first axis of size n_clients (coordinate-wise rules)."""
-        if not clients_weights:
-            raise ValueError("clients_weights dictionary is empty")
-        clients_layers = [AggregationAlgorithm._to_layer_list(values['weights']) for values in clients_weights.values()]
-        if len({len(layers) for layers in clients_layers}) != 1:
-            raise ValueError("All clients must send the same number of layers")
+    def stack_clients_weights(updates: list[ClientUpdate]) -> list[np.ndarray]:
+        """For every array, the client values stacked on a first axis of size n_clients (coordinate-wise rules)."""
+        if not updates:
+            raise ValueError("No clients provided for aggregation")
+        if len({len(update.weights) for update in updates}) != 1:
+            raise ValueError("All clients must send the same number of arrays")
         try:
-            return [np.stack(layer_values, axis=0) for layer_values in zip(*clients_layers)]
+            return [np.stack(values, axis=0) for values in zip(*(update.weights for update in updates))]
         except ValueError as e:
-            raise ValueError(f"Clients sent layers of different shapes: ensure all clients have identical model "
+            raise ValueError(f"Clients sent arrays of different shapes: ensure all clients have identical model "
                              f"architectures. Error: {e}") from e
 
     @staticmethod
-    def compute_avg(clients_values: dict, subject: str = "weights", weighted: bool = True) -> list:
-        """
-        Per-layer (weighted) average of clients_values[client][subject], an iterable of arrays (one per layer).
-        Weighted averaging uses the 'n_training_samples' of each client. A layer that is None for the clients
-        (e.g. the gradient of a non-trainable weight) stays None.
-        """
-        if not clients_values:
-            raise ValueError("No clients provided for aggregation")
-        if subject not in next(iter(clients_values.values())):
-            raise KeyError(f"Subject '{subject}' not present in client data")
-
-        accum, total = None, 0
-        for client_vals in clients_values.values():
-            factor = int(client_vals.get("n_training_samples", 0)) if weighted else 1
-            layers = AggregationAlgorithm._to_layer_list(client_vals[subject])
-            contributions = [None if layer is None else np.asarray(layer, dtype=float) * factor for layer in layers]
-            accum = contributions if accum is None else [
-                None if a is None else a + c for a, c in zip(accum, contributions)]
-            total += factor
-
-        if total == 0:
-            raise ValueError("Total number of training samples is zero")
-        return [None if a is None else a / total for a in accum]
+    def compute_avg_weights(updates: list[ClientUpdate], weighted: bool = True) -> list[np.ndarray]:
+        """Average of the client models, weighted by the number of training samples (or a plain mean)."""
+        return _average([update.weights for update in updates], _factors(updates, weighted))
 
     @staticmethod
-    def compute_avg_weights(clients_weights: dict, weighted: bool = True) -> list:
-        return AggregationAlgorithm.compute_avg(clients_weights, "weights", weighted)
-
-    @staticmethod
-    def compute_avg_gradients(clients_gradients: dict, weighted: bool = True) -> list:
-        return AggregationAlgorithm.compute_avg(clients_gradients, "gradients", weighted)
+    def compute_avg_gradients(updates: list[ClientUpdate], weighted: bool = True) -> list[np.ndarray | None]:
+        """Average of the client gradients, like compute_avg_weights; None for non-trainable arrays."""
+        if any(update.gradients is None for update in updates):
+            raise ValueError("The clients did not send their gradients: the algorithm must request "
+                             "LocalUpdate.GRADIENT in client_instructions()")
+        return _average([update.gradients for update in updates], _factors(updates, weighted))
 
     def client_instructions(self) -> dict:
         """
@@ -105,18 +53,40 @@ class AggregationAlgorithm(ABC):
         return {'local_update': LocalUpdate.TRAIN}
 
     @abstractmethod
-    def aggregate_weights(self, clients_weights: dict, federated_model) -> list:
+    def aggregate_weights(self, updates: list[ClientUpdate], global_weights: list[np.ndarray]) -> list[np.ndarray]:
         """
-        Abstract method to aggregate client weights.
+        New global model from the updates of the clients.
 
-        Args:
-            clients_weights (dict): Dictionary of client weights.
-            federated_model: Current federated model weights (list or np.ndarray).
-
-        Returns:
-            list[numpy.ndarray]: Aggregated weights (layer-wise list).
+        :param updates: one update per client, in client id order
+        :param global_weights: current global model, the one the clients started from (not to be modified)
+        :return: weights of the new global model, one array per array of `Model.get_weights()`
         """
-        pass
+
+
+def _factors(updates: list[ClientUpdate], weighted: bool) -> list[int]:
+    """Weight of each client in an average: its number of training samples, or 1."""
+    return [update.n_training_samples if weighted else 1 for update in updates]
+
+
+def _average(clients_arrays: list[list], factors: list[int]) -> list:
+    """
+    Average of each array over the clients, each client multiplied by its factor. An array that is None for the
+    clients (e.g. the gradient of a non-trainable weight) stays None.
+    """
+    if not clients_arrays:
+        raise ValueError("No clients provided for aggregation")
+    if len({len(arrays) for arrays in clients_arrays}) != 1:
+        raise ValueError("All clients must send the same number of arrays")
+    total = sum(factors)
+    if total == 0:
+        raise ValueError("Total number of training samples is zero")
+
+    accum = None
+    for arrays, factor in zip(clients_arrays, factors):
+        contributions = [None if array is None else np.asarray(array, dtype=float) * factor for array in arrays]
+        accum = contributions if accum is None else [
+            None if a is None else a + c for a, c in zip(accum, contributions)]
+    return [None if a is None else a / total for a in accum]
 
 
 class FedAvg(AggregationAlgorithm):
@@ -127,10 +97,8 @@ class FedAvg(AggregationAlgorithm):
     def __init__(self, weighted=True):
         self.weighted = weighted
 
-    def aggregate_weights(self, clients_weights: dict, federated_model) -> list:
-        if not clients_weights:
-            raise ValueError("clients_weights dictionary is empty")
-        return self.compute_avg_weights(clients_weights, self.weighted)
+    def aggregate_weights(self, updates: list[ClientUpdate], global_weights: list[np.ndarray]) -> list[np.ndarray]:
+        return self.compute_avg_weights(updates, self.weighted)
 
 
 class _ServerOptimizer(AggregationAlgorithm):
@@ -153,20 +121,17 @@ class _ServerOptimizer(AggregationAlgorithm):
     def _step(self, i: int, delta: np.ndarray) -> np.ndarray:
         """Server step for layer i, given its pseudo-gradient."""
 
-    def aggregate_weights(self, clients_weights: dict, federated_model) -> list:
-        if federated_model is None:
-            raise ValueError("federated_model must be provided")
-        current = self._to_layer_list(federated_model)
-        avg = self.compute_avg_weights(clients_weights, self.weighted)
-        if len(avg) != len(current):
-            raise ValueError("Mismatch in number of layers between clients and federated model")
-        trainable = self.trainable_arrays if self.trainable_arrays is not None else [True] * len(current)
-        if len(trainable) != len(current):
-            raise ValueError(f"trainable_arrays has {len(trainable)} entries, but the model has {len(current)} "
-                             f"weight arrays")
-        self._init_state(current)
+    def aggregate_weights(self, updates: list[ClientUpdate], global_weights: list[np.ndarray]) -> list[np.ndarray]:
+        avg = self.compute_avg_weights(updates, self.weighted)
+        if len(avg) != len(global_weights):
+            raise ValueError("Mismatch in number of arrays between clients and global model")
+        trainable = self.trainable_arrays if self.trainable_arrays is not None else [True] * len(global_weights)
+        if len(trainable) != len(global_weights):
+            raise ValueError(f"trainable_arrays has {len(trainable)} entries, but the model has "
+                             f"{len(global_weights)} weight arrays")
+        self._init_state(global_weights)
         return [x + self._step(i, a - x) if is_trainable else a
-                for i, (x, a, is_trainable) in enumerate(zip(current, avg, trainable))]
+                for i, (x, a, is_trainable) in enumerate(zip(global_weights, avg, trainable))]
 
 
 class FedMiddleAvg(_ServerOptimizer):
@@ -291,18 +256,14 @@ class FedSGD(AggregationAlgorithm):
     def client_instructions(self) -> dict:
         return {'local_update': LocalUpdate.GRADIENT}
 
-    def aggregate_weights(self, clients_gradients: dict, federated_model) -> list:
-        if federated_model is None:
-            raise ValueError("federated_model must be provided")
+    def aggregate_weights(self, updates: list[ClientUpdate], global_weights: list[np.ndarray]) -> list[np.ndarray]:
+        avg_gradient = self.compute_avg_gradients(updates)
+        if len(avg_gradient) != len(global_weights):
+            raise ValueError("Mismatch in number of arrays between gradients and global model")
 
-        current = self._to_layer_list(federated_model)
-        avg_gradient = self.compute_avg_gradients(clients_gradients)
-        if len(avg_gradient) != len(current):
-            raise ValueError("Mismatch in number of layers between gradients and federated model")
-
-        avg_weights = self.compute_avg_weights(clients_gradients) if any(g is None for g in avg_gradient) else None
+        avg_weights = self.compute_avg_weights(updates) if any(g is None for g in avg_gradient) else None
         return [avg_weights[i] if g is None else x - self.learning_rate * g
-                for i, (x, g) in enumerate(zip(current, avg_gradient))]
+                for i, (x, g) in enumerate(zip(global_weights, avg_gradient))]
 
 
 class FedMedian(AggregationAlgorithm):
@@ -311,8 +272,8 @@ class FedMedian(AggregationAlgorithm):
     Unweighted, as in the paper.
     """
 
-    def aggregate_weights(self, clients_weights: dict, federated_model) -> list:
-        return [np.median(values, axis=0) for values in self.stack_clients_weights(clients_weights)]
+    def aggregate_weights(self, updates: list[ClientUpdate], global_weights: list[np.ndarray]) -> list[np.ndarray]:
+        return [np.median(values, axis=0) for values in self.stack_clients_weights(updates)]
 
 
 class FedTrimmedMean(AggregationAlgorithm):
@@ -328,15 +289,15 @@ class FedTrimmedMean(AggregationAlgorithm):
         self.trim_fraction = trim_fraction
         self._warned = False
 
-    def aggregate_weights(self, clients_weights: dict, federated_model) -> list:
-        n_trim = int(self.trim_fraction * len(clients_weights))
+    def aggregate_weights(self, updates: list[ClientUpdate], global_weights: list[np.ndarray]) -> list[np.ndarray]:
+        n_trim = int(self.trim_fraction * len(updates))
         if n_trim == 0 and self.trim_fraction > 0 and not self._warned:
             logger.warning("FedTrimmedMean discards no value with %d clients and trim_fraction=%s: it is a plain mean, "
                            "not robust to corrupted clients. At least %d clients are needed.",
-                           len(clients_weights), self.trim_fraction, math.ceil(1 / self.trim_fraction))
+                           len(updates), self.trim_fraction, math.ceil(1 / self.trim_fraction))
             self._warned = True  # once per run, not at every round
         return [np.sort(values, axis=0)[n_trim:len(values) - n_trim].mean(axis=0)
-                for values in self.stack_clients_weights(clients_weights)]
+                for values in self.stack_clients_weights(updates)]
 
 
 class FedRep(AggregationAlgorithm):
@@ -367,32 +328,20 @@ class FedRep(AggregationAlgorithm):
         return {'local_update': LocalUpdate.FEDREP, 'head_arrays': self.n_head_arrays,
                 'head_epochs': self.head_epochs, 'base_epochs': self.base_epochs}
 
-    def aggregate_weights(self, clients_weights: dict, federated_model) -> list:
+    def aggregate_weights(self, updates: list[ClientUpdate], global_weights: list[np.ndarray]) -> list[np.ndarray]:
         """
         Averages the base sent by the clients. The head part of the returned model is the head of the initial
         global model: clients use it only to initialise their personal head in the first round.
         """
-        if not clients_weights:
-            raise ValueError("clients_weights dictionary is empty")
-        if federated_model is None:
-            raise ValueError("federated_model must be provided for FedRep")
-
-        current = self._to_layer_list(federated_model)
-        if self.n_head_arrays >= len(current):
+        split = len(global_weights) - self.n_head_arrays
+        if split < 1:
             raise ValueError(f"n_head_arrays ({self.n_head_arrays}) must be smaller than the number of weight "
-                             f"arrays of the model ({len(current)}): no base to aggregate.")
-        split = len(current) - self.n_head_arrays
-
-        clients_base = {}
-        for client_id, client_data in clients_weights.items():
-            layers = self._to_layer_list(client_data['weights'])
-            if len(layers) != split:
-                raise ValueError(f"Client {client_id} sent {len(layers)} arrays, expected the base "
-                                 f"({split} arrays) of a model with {len(current)}.")
-            clients_base[client_id] = {'weights': layers,
-                                       'n_training_samples': client_data.get('n_training_samples', 0)}
-
-        return self.compute_avg_weights(clients_base, self.weighted) + current[split:]
+                             f"arrays of the model ({len(global_weights)}): no base to aggregate.")
+        for update in updates:
+            if len(update.weights) != split:
+                raise ValueError(f"Client {update.client_id} sent {len(update.weights)} arrays, expected the base "
+                                 f"({split} arrays) of a model with {len(global_weights)}.")
+        return self.compute_avg_weights(updates, self.weighted) + global_weights[split:]
 
 
 # Algorithms by class name, e.g. for command-line selection: ALGORITHMS['FedAdam'](**params)

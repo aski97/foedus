@@ -8,23 +8,27 @@ import numpy as np
 
 from foedus.aggregation import (FedAdagrad, FedAdam, FedAvg, FedAvgMomentum, FedMedian,
                                                 FedMiddleAvg, FedRep, FedSGD, FedTrimmedMean, FedYogi)
+from foedus.messages import ClientUpdate
 
 
-def clients(updates, global_model, samples):
-    """Client payloads whose weights are global_model + update (single-layer models)."""
-    return {f"c{i}": {"weights": [global_model + u], "gradients": [u], "n_training_samples": n}
-            for i, (u, n) in enumerate(zip(updates, samples))}
+def update(client_id, weights, n_training_samples=1, gradients=None):
+    return ClientUpdate(client_id, weights, gradients, n_training_samples, evaluation=(0.0, 0.0))
+
+
+def clients(deltas, global_model, samples):
+    """Client updates whose weights are global_model + delta (single-array models)."""
+    return [update(f"c{i}", [global_model + d], n, gradients=[d]) for i, (d, n) in enumerate(zip(deltas, samples))]
 
 
 class TestAggregationAlgorithms(unittest.TestCase):
 
     def setUp(self):
         self.x = np.array([2.0, 3.0, 4.0])
-        self.updates = [np.array([-1.0, -1.0, -1.0]), np.array([2.0, 2.0, 2.0])]
+        self.deltas = [np.array([-1.0, -1.0, -1.0]), np.array([2.0, 2.0, 2.0])]
         self.samples = [10, 20]
-        self.clients = clients(self.updates, self.x, self.samples)
+        self.clients = clients(self.deltas, self.x, self.samples)
         # example-weighted pseudo-gradient (McMahan 2017; Reddi 2021, Alg. 5)
-        self.delta = (10 * self.updates[0] + 20 * self.updates[1]) / 30
+        self.delta = (10 * self.deltas[0] + 20 * self.deltas[1]) / 30
 
     def test_fedavg_is_sample_weighted_average(self):
         new = FedAvg().aggregate_weights(self.clients, [self.x])
@@ -41,7 +45,7 @@ class TestAggregationAlgorithms(unittest.TestCase):
         w, v = self.x.copy(), np.zeros(3)
         model = [self.x]
         for _ in range(3):
-            model = algo.aggregate_weights(clients(self.updates, model[0], self.samples), model)
+            model = algo.aggregate_weights(clients(self.deltas, model[0], self.samples), model)
             v = 0.9 * v + self.delta
             w = w + v
             np.testing.assert_allclose(model[0], w)
@@ -75,7 +79,7 @@ class TestAggregationAlgorithms(unittest.TestCase):
             with self.subTest(type(algo).__name__):
                 model = [self.x]
                 for expected in self._reddi_reference(*reference):
-                    model = algo.aggregate_weights(clients(self.updates, model[0], self.samples), model)
+                    model = algo.aggregate_weights(clients(self.deltas, model[0], self.samples), model)
                     np.testing.assert_allclose(model[0], expected)
 
     def test_adaptive_step_scales_with_update_size(self):
@@ -91,30 +95,46 @@ class TestAggregationAlgorithms(unittest.TestCase):
 
     def test_fedsgd_averages_arrays_without_gradient(self):
         # non-trainable arrays (e.g. BatchNorm statistics) have no gradient: they are averaged like FedAvg
-        payload = {"a": {"weights": [np.zeros(2), np.full(2, 1.0)], "gradients": [np.ones(2), None],
-                         "n_training_samples": 1},
-                   "b": {"weights": [np.zeros(2), np.full(2, 3.0)], "gradients": [np.ones(2), None],
-                         "n_training_samples": 1}}
-        new = FedSGD(learning_rate=0.5).aggregate_weights(payload, [np.zeros(2), np.zeros(2)])
+        updates = [update("a", [np.zeros(2), np.full(2, 1.0)], gradients=[np.ones(2), None]),
+                   update("b", [np.zeros(2), np.full(2, 3.0)], gradients=[np.ones(2), None])]
+        new = FedSGD(learning_rate=0.5).aggregate_weights(updates, [np.zeros(2), np.zeros(2)])
         np.testing.assert_allclose(new[0], [-0.5, -0.5])
         np.testing.assert_allclose(new[1], [2.0, 2.0])
 
+    def test_fedsgd_without_gradients_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "did not send their gradients"):
+            FedSGD().aggregate_weights([update("a", [np.zeros(2)])], [np.zeros(2)])
+
+    def test_no_clients_or_different_models_are_an_error(self):
+        one, two = [np.zeros(2)], [np.zeros(2), np.zeros(2)]
+        updates = [update("a", one, gradients=one), update("b", two, gradients=two)]
+        for algo in (FedAvg(), FedAdam(), FedSGD(), FedMedian()):
+            with self.subTest(type(algo).__name__):
+                with self.assertRaisesRegex(ValueError, "No clients"):
+                    algo.aggregate_weights([], one)
+                with self.assertRaisesRegex(ValueError, "same number of arrays"):
+                    algo.aggregate_weights(updates, one)
+
+    def test_weighted_average_without_samples_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "training samples is zero"):
+            FedAvg().aggregate_weights([update("a", [np.ones(2)], n_training_samples=0)], [np.zeros(2)])
+
     def test_fedmedian_is_coordinate_wise_median(self):
-        updates = [np.array([1.0, -5.0]), np.array([2.0, 0.0]), np.array([100.0, 1.0])]
-        new = FedMedian().aggregate_weights(clients(updates, np.zeros(2), [1, 1, 1]), [np.zeros(2)])
+        deltas = [np.array([1.0, -5.0]), np.array([2.0, 0.0]), np.array([100.0, 1.0])]
+        new = FedMedian().aggregate_weights(clients(deltas, np.zeros(2), [1, 1, 1]), [np.zeros(2)])
         np.testing.assert_allclose(new[0], [2.0, 0.0])
 
     def test_fedtrimmedmean_discards_extremes_per_coordinate(self):
-        updates = [np.array([1.0, -50.0]), np.array([2.0, 0.0]), np.array([3.0, 1.0]), np.array([4.0, 2.0]),
-                   np.array([100.0, 3.0])]
-        new = FedTrimmedMean(trim_fraction=0.2).aggregate_weights(clients(updates, np.zeros(2), [1] * 5),
+        deltas = [np.array([1.0, -50.0]), np.array([2.0, 0.0]), np.array([3.0, 1.0]), np.array([4.0, 2.0]),
+                  np.array([100.0, 3.0])]
+        new = FedTrimmedMean(trim_fraction=0.2).aggregate_weights(clients(deltas, np.zeros(2), [1] * 5),
                                                                   [np.zeros(2)])
         np.testing.assert_allclose(new[0], [3.0, 1.0])  # mean of the 3 central values of each coordinate
 
     def test_fedtrimmedmean_warns_once_when_it_discards_nothing(self):
         def aggregate(algorithm, n_clients):
-            updates = [np.array([float(i)]) for i in range(n_clients)]
-            return algorithm.aggregate_weights(clients(updates, np.zeros(1), [1] * n_clients), [np.zeros(1)])
+            deltas = [np.array([float(i)]) for i in range(n_clients)]
+            return algorithm.aggregate_weights(clients(deltas, np.zeros(1), [1] * n_clients), [np.zeros(1)])
 
         algorithm = FedTrimmedMean(trim_fraction=0.2)
         with self.assertLogs('foedus.aggregation', 'WARNING') as logs:
@@ -130,14 +150,14 @@ class TestAggregationAlgorithms(unittest.TestCase):
     def test_fedrep_averages_base_sent_by_clients(self):
         global_model = [np.zeros(2), np.zeros(2), np.full(2, 7.0)]  # base: 2 arrays, head: 1 array
         algo = FedRep(n_head_arrays=1)
-        payload = {"a": {"weights": [np.ones(2), np.ones(2)], "n_training_samples": 1},
-                   "b": {"weights": [np.full(2, 3.0), np.full(2, 3.0)], "n_training_samples": 1}}
-        new = algo.aggregate_weights(payload, global_model)
+        updates = [update("a", [np.ones(2), np.ones(2)]), update("b", [np.full(2, 3.0), np.full(2, 3.0)])]
+        new = algo.aggregate_weights(updates, global_model)
         np.testing.assert_allclose(new[0], [2.0, 2.0])
         np.testing.assert_allclose(new[1], [2.0, 2.0])
         np.testing.assert_allclose(new[2], [7.0, 7.0])  # initial head, only used to initialise clients
         with self.assertRaises(ValueError):  # a client must not send its head
-            algo.aggregate_weights({"a": {"weights": global_model, "n_training_samples": 1}}, global_model)
+            algo.aggregate_weights([update("a", global_model)], global_model)
+
 
 class TestNonTrainableArrays(unittest.TestCase):
     """Non-trainable arrays (BatchNormalization moving statistics) are averaged, not moved by a server optimizer."""
@@ -154,10 +174,10 @@ class TestNonTrainableArrays(unittest.TestCase):
         model = [np.array([1.0, 2.0]), np.array([1.0, 0.5])]
         history = []
         for _ in range(rounds):
-            payload = {f"c{i}": {"weights": [model[0] + 0.1, model[1] * factor], "n_training_samples": n}
-                       for i, (factor, n) in enumerate([(0.4, 10), (0.6, 10)])}
+            updates = [update(f"c{i}", [model[0] + 0.1, model[1] * factor], n)
+                       for i, (factor, n) in enumerate([(0.4, 10), (0.6, 10)])]
             clients_average = model[1] * 0.5
-            model = algo.aggregate_weights(payload, model)
+            model = algo.aggregate_weights(updates, model)
             history.append((model, clients_average))
         return history
 
@@ -176,8 +196,7 @@ class TestNonTrainableArrays(unittest.TestCase):
         algo = FedAdam()
         algo.trainable_arrays = [True]
         with self.assertRaises(ValueError):
-            algo.aggregate_weights({"c": {"weights": [np.ones(2), np.ones(2)], "n_training_samples": 1}},
-                                   [np.zeros(2), np.zeros(2)])
+            algo.aggregate_weights([update("c", [np.ones(2), np.ones(2)])], [np.zeros(2), np.zeros(2)])
 
 
 if __name__ == '__main__':
